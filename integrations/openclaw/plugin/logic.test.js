@@ -219,3 +219,31 @@ test("an owner order names its project, not the site it is served under", () => 
   assert.deepEqual(ownerProjects("konfeti.site ve okulova.site sayfalarına bak", names), ["konfeti", "okulova"]);
   assert.deepEqual(ownerProjects("namazvakitleri.co ana sayfası ile konfeti oyunları", names), ["konfeti"]);
 });
+
+test("owner look request: bak, durum ver, one project word; orders are never a look", async () => {
+  const { lookRequest } = await import("./logic.js");
+  assert.deepEqual(lookRequest("bak"), { only: null });
+  assert.deepEqual(lookRequest("Bak bakalım"), { only: null });
+  assert.deepEqual(lookRequest("durum ver"), { only: null });
+  assert.deepEqual(lookRequest("neler devam ediyor"), { only: null });
+  assert.deepEqual(lookRequest("bak kafadar"), { only: "kafadar" });
+  assert.equal(lookRequest("bak ve düzelt"), null);
+  assert.equal(lookRequest("iskele ile site yap"), null);
+  assert.equal(lookRequest("bak kafadar ve iskele"), null);
+  assert.equal(lookRequest(""), null);
+});
+
+test("owner müdahale: note, stop and help forms", async () => {
+  const { parseIntervene } = await import("./logic.js");
+  assert.deepEqual(parseIntervene("müdahale et 3: önce testleri düzelt"), { action: "note", target: "3", text: "önce testleri düzelt" });
+  assert.deepEqual(parseIntervene("müdahale 3 - commit atma, sadece test et"), { action: "note", target: "3", text: "commit atma, sadece test et" });
+  assert.deepEqual(parseIntervene("müdahale 2 durdur"), { action: "stop", target: "2", text: "" });
+  assert.deepEqual(parseIntervene("Müdahale et miyomino durdur"), { action: "stop", target: "miyomino", text: "" });
+  assert.deepEqual(parseIntervene("müdahale durdur 4"), { action: "stop", target: "4", text: "" });
+  assert.deepEqual(parseIntervene("müdahale et 1 nolu işi durdur"), { action: "stop", target: "1", text: "" });
+  assert.deepEqual(parseIntervene("mudahale #2 hemen durdur"), { action: "stop", target: "#2", text: "" });
+  assert.deepEqual(parseIntervene("müdahale 2: testi durdurma, bitmesini bekle"), { action: "note", target: "2", text: "testi durdurma, bitmesini bekle" });
+  assert.deepEqual(parseIntervene("müdahale et"), { action: "help" });
+  assert.deepEqual(parseIntervene("müdahale 3"), { action: "help" });
+  assert.equal(parseIntervene("kafadar menüyü düzelt"), null);
+});

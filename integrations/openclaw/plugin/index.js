@@ -14,6 +14,7 @@
 //   model, autopilot, release steps allowed, nothing irreversible; bridge + orkestra_core.state.OWNER_GRANTS).
 //   /ide or a short "ide ayaklandır": brings back the bridge, the dashboard and the IDE apps (config `ideApps`).
 // OpenClaw keeps the Telegram bot (a Telegram bot token has ONE consumer; two pollers get 409 Conflict); the bridge never gets its token.
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -33,7 +34,9 @@ import {
   formatStatus,
   isReviveRequest,
   isStatusQuestion,
+  lookRequest,
   matchOwnerPhrase,
+  parseIntervene,
   ownerProjects,
   ownerConfigValid,
   parseJobRef,
@@ -300,17 +303,79 @@ export default definePluginEntry({
       };
     }
 
+    const monitorDir = cfg.monitorDir || path.join(home, ".openclaw", "local-plugins", "ai-monitor");
+
+    /** Runs one ai-monitor script (its own process: transcripts never load the gateway). */
+    function monitorRun(args, ms) {
+      return new Promise((resolve) => {
+        execFile(process.execPath, args, { cwd: monitorDir, timeout: ms, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+          resolve({ ok: !error, stdout: String(stdout ?? ""), stderr: String(stderr ?? ""), code: error?.code ?? 0 });
+        });
+      });
+    }
+
+    /** The owner's "bak" report, optionally narrowed to one project or chat word. */
+    async function lookText(only) {
+      const args = [path.join(monitorDir, "cli.js"), "--owner", ...(only ? ["--only", only] : [])];
+      const r = await monitorRun(args, 90_000);
+      const text = r.stdout.trim();
+      return r.ok && text ? text : t("look.failed", { error: short((r.stderr || `exit ${r.code}`).trim(), 200) });
+    }
+
+    /** The owner's "müdahale": a note to a running chat or job, or a stop. */
+    async function interveneText(iv) {
+      if (iv.action === "help") {
+        return t("intervene.help");
+      }
+      const r = await monitorRun([path.join(monitorDir, "intervene.js"), iv.action, iv.target, ...(iv.text ? [iv.text] : [])], 120_000);
+      let res;
+      try {
+        res = JSON.parse(r.stdout.trim().split("\n").at(-1));
+      } catch {
+        return t("intervene.failed", { error: short((r.stderr || `exit ${r.code}`).trim(), 200) });
+      }
+      const job = res.delegate;
+      if (!job) {
+        return String(res.text ?? "");
+      }
+      if (!job.jobId) {
+        return t("intervene.no_job", { project: job.project });
+      }
+      if (job.action === "stop") {
+        const c = await client.cancelJob(job.jobId);
+        return c.ok ? t("intervene.job_stopped", { project: job.project, id: job.jobId })
+          : t("cmd.cancel_failed", { error: c.error });
+      }
+      const sent = await client.reply(job.jobId, job.text);
+      return sent.ok
+        ? t("route.forwarded", { project: job.project, id: job.jobId, text: short(job.text) })
+        : t("route.failed", { project: job.project, id: job.jobId, error: sent.error });
+    }
+
     /**
      * An owner command (passphrase already checked): bring Orkestra up, find the project, start the owner job.
      * Returns null when the order names no project and `ownerCommand.machineTasks` is "agent": then it is a task on
      * this machine for the OpenClaw agent, which gets the message untouched (its owner skill runs it in autopilot).
      */
     async function ownerCommand(request) {
+      const intervention = parseIntervene(request);
+      if (intervention) {
+        return interveneText(intervention);   // "müdahale 3: ..." / "müdahale 3 durdur": a note to, or a stop of, running work
+      }
+      const look = lookRequest(request);
+      if (look) {
+        return lookText(look.only);           // "bak": the measured report of running and recently finished work
+      }
       if (String(request ?? "").trim().length < 3) {
         return t("owner.empty");
       }
       if (isStatusQuestion(request)) {
-        return null;                          // "kafadar ne durumda": a read-only report by the agent, never a new job
+        // "kafadar ne durumda": the same report, narrowed to the project it names; never a new job
+        const listed = await client.projects();
+        const names = listed.ok && Array.isArray(listed.body?.projects)
+          ? listed.body.projects.map((p) => (typeof p === "string" ? p : p?.name)).filter(Boolean)
+          : [];
+        return lookText(ownerProjects(request, names)[0] ?? null);
       }
       const up = await client.ensure();
       if (!up.ok) {

@@ -7,6 +7,7 @@
     orkestra_client.py status [<job-id>] [--chat-id ID]
     orkestra_client.py wait <job-id> [--timeout 1800]       # block until the job stops running, print its message
     orkestra_client.py cancel --chat-id ID                  # stop the latest open job of that chat
+    orkestra_client.py cancel <job-id>                      # stop that one job (owner intervention from Telegram)
     orkestra_client.py runs [--json]                        # live view: every open run, its phase, what it does now
     orkestra_client.py projects                             # project folders the bridge may start (allowlist applied)
     orkestra_client.py start ... --owner                    # owner command (the OpenClaw plugin checked the passphrase)
@@ -269,6 +270,8 @@ def main(argv: List[str]) -> int:
             from orkestra_bridge import live_text
             print(live_text(body.get("runs") or [], limit=100_000))
             return 0
+    elif cmd == "cancel" and args and re.fullmatch(r"[a-f0-9]{6,40}", args[0]):
+        code, body = _call("POST", f"/jobs/{args[0]}/cancel")
     elif cmd == "cancel":
         if not chat:
             print(t("bridge.client.help"))

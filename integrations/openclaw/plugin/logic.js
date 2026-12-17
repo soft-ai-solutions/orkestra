@@ -571,3 +571,69 @@ export function formatProgressDigest(runs, lastSignature = "", lang = resolveLan
   }
   return { text: lines.join("\n"), signature };
 }
+
+// Owner "bak": a short look request answered with the measured report of every running and recently finished piece
+// of work (ai-monitor `cli.js --owner`), never a job. Folded whole words; any change word makes it an order instead.
+const LOOK_FIRST = new Set(["bak", "durum", "rapor", "neler", "isler", "look", "status", "report"]);
+const LOOK_FILLER = new Set(["bak", "bakalim", "bi", "bir", "durum", "durumu", "rapor", "raporu", "ver", "goster", "neler", "ne",
+  "var", "oluyor", "devam", "ediyor", "eden", "isler", "tum", "butun", "son", "saat", "saatte", "1", "bir", "biten", "ve",
+  "calisan", "acik", "lutfen", "simdi", "look", "status", "report", "please", "all"]);
+
+/**
+ * An owner look request ("bak", "durum ver", "neler devam ediyor", "bak kafadar"): null when it is not one, else the
+ * optional single word that narrows the report to one project or chat.
+ * @returns {{ only: string|null } | null}
+ */
+export function lookRequest(text) {
+  const words = foldedWords(text).map((w) => w.word);
+  if (words.length === 0 || words.length > 10 || !LOOK_FIRST.has(words[0]) ||
+      words.some((w) => CHANGE_WORD.test(w) && w !== "ver")) {
+    return null;
+  }
+  const other = words.filter((w) => !LOOK_FILLER.has(w));
+  if (other.length > 1) {
+    return null;
+  }
+  return { only: other[0] ?? null };
+}
+
+/** Whether an owner command only asks to look. */
+export function isLookRequest(text) {
+  return lookRequest(text) !== null;
+}
+
+const STOP_WORD = /^(?:durdur|dur|stop|iptal|kes|bitir|sonlandir)$/;
+
+/**
+ * Owner "müdahale": `müdahale [et] <no|ad>[:] <ek bilgi>` adds a note to that running chat, `müdahale [et] <no|ad> durdur`
+ * (or `durdur <no>` after "müdahale") stops it. Returns null when the text is not a müdahale.
+ * @returns {{ action: "note"|"stop", target: string, text: string } | { action: "help" } | null}
+ */
+export function parseIntervene(text) {
+  const raw = String(text ?? "").trim();
+  const m = /^\s*m[üu]dahale(?:\s+et(?:mek)?)?\b[\s,:-]*/iu.exec(raw);
+  if (!m) {
+    return null;
+  }
+  let rest = raw.slice(m[0].length).trim();
+  if (!rest) {
+    return { action: "help" };
+  }
+  // "durdur 3" / "dur miyomino"
+  const lead = /^(\S+)\s+(.*)$/su.exec(rest) ?? [rest, rest, ""];
+  if (STOP_WORD.test(fold(lead[1]).replace(/[^a-z]/g, "")) && lead[2].trim()) {
+    return { action: "stop", target: lead[2].trim().split(/\s+/)[0].replace(/[:.,]+$/, ""), text: "" };
+  }
+  const t = /^(#?\d{1,2}|[\p{L}\p{N}._-]+)(?:\s*(?:nolu|numarali|numaralı|no'?lu)(?:\s+(?:işe|ise|işi|isi|sohbete|sohbeti))?)?[\s:,-]*(.*)$/su.exec(rest);
+  if (!t) {
+    return { action: "help" };
+  }
+  const target = t[1];
+  const body = t[2].trim();
+  const words = foldedWords(body).map((w) => w.word);
+  if (words.length > 0 && words.length <= 3 && STOP_WORD.test(words[words.length - 1]) &&
+      words.slice(0, -1).every((w) => /^(?:isi|is|sohbeti|onu|hemen|simdi|lutfen)$/.test(w))) {
+    return { action: "stop", target, text: "" };
+  }
+  return body ? { action: "note", target, text: body } : { action: "help" };
+}

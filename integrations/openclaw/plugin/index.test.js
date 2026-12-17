@@ -715,3 +715,42 @@ test("progress notes: sent for open Telegram runs when progressMinutes is set, n
   await runService(off, path.join(tmp, "state-off"));
   assert.equal(off.calls.filter((a) => a[0] === "openclaw" && a[2] === "send").length, 0);
 });
+
+// Owner "bak" and "müdahale": answered by the ai-monitor scripts (a fake pair here), never a job, never the agent.
+function fakeMonitor() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-monitor-"));
+  fs.writeFileSync(path.join(dir, "cli.js"), "process.stdout.write('RAPOR ' + process.argv.slice(2).join(' ') + '\\n');\n");
+  fs.writeFileSync(path.join(dir, "intervene.js"), [
+    "const [a, t, ...r] = process.argv.slice(2);",
+    "if (t === '3') { process.stdout.write(JSON.stringify({ ok: true, delegate: { kind: 'orkestra', action: a, jobId: 'abc123', project: 'fibra', text: r.join(' ') } }) + '\\n'); }",
+    "else { process.stdout.write(JSON.stringify({ ok: true, text: `ISLEM ${a} ${t} ${r.join(' ')}` }) + '\\n'); }",
+  ].join("\n"));
+  return dir;
+}
+
+test("owner bak / müdahale: report, chat note, chat stop, Orkestra job reply and cancel", async () => {
+  lang("tr");
+  const monitorDir = fakeMonitor();
+  const script = {
+    ensure: () => ok({ state: "running" }),
+    projects: () => ok(OWNER_PROJECTS),
+    reply: (argv) => ok({ ok: true, argv }),
+    cancel: (argv) => ok({ ok: true, argv }),
+  };
+  const { hooks, calls } = harness(script, { config: { ownerCommand: OWNER, monitorDir } });
+  assert.equal((await hooks.before_dispatch(dm("open sesame now bak"), {})).text, "RAPOR --owner");
+  assert.equal((await hooks.before_dispatch(dm("open sesame now bak kafadar"), {})).text, "RAPOR --owner --only kafadar");
+  assert.equal((await hooks.before_dispatch(dm("open sesame now müdahale 2: önce testleri düzelt"), {})).text, "ISLEM note 2 önce testleri düzelt");
+  assert.equal((await hooks.before_dispatch(dm("open sesame now müdahale 2 durdur"), {})).text, "ISLEM stop 2 ");
+  const fwd = await hooks.before_dispatch(dm("open sesame now müdahale 3: commit atma"), {});
+  assert.match(fwd.text, /\[fibra\] iş abc123 → commit atma/);
+  assert.ok(calls.some((c) => c[2] === "reply" && c[3] === "abc123" && c[4] === "commit atma"));
+  const stop = await hooks.before_dispatch(dm("open sesame now müdahale 3 durdur"), {});
+  assert.match(stop.text, /Durduruldu: \[fibra\] iş abc123/);
+  assert.ok(calls.some((c) => c[2] === "cancel" && c[3] === "abc123"));
+  assert.match((await hooks.before_dispatch(dm("open sesame now müdahale et"), {})).text, /müdahale <no> durdur/);
+  assert.ok(!calls.some((c) => c[2] === "start"), "no job was started");
+  // without the passphrase nothing of this runs
+  assert.equal(await hooks.before_dispatch(dm("müdahale 2 durdur"), {}), undefined);
+  fs.rmSync(monitorDir, { recursive: true, force: true });
+});
