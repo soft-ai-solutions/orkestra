@@ -493,7 +493,8 @@ class TestMcpHosts(helpers.Sandbox):
         ])
         self.assertEqual((self.cursor / "mcp.json").read_bytes(), raw)
         self.assertFalse((self.copilot / "mcp-config.json").exists())
-        (self.bin / "claude").unlink()
+        for planted in self.bin.glob("claude*"):         # on Windows a `.cmd` twin too
+            planted.unlink()
         self.assertIsNone(shutil.which("claude"))
         self.assertEqual(status("claude"), [
             {"host": "claude", "name": "context7", "state": "absent"},

@@ -17,6 +17,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,18 @@ _PYPROJECT = "[project]\nname = \"greeter\"\ndescription = \"A tiny greeting lib
 def _quoted(program: str) -> str:
     """`program` as one word of a gate command, for the shell that runs it (cmd.exe does not know single quotes)."""
     return f'"{program}"' if os.name == "nt" else shlex.quote(program)
+
+
+def _remove(root: Path) -> None:
+    """Delete the demo's folder. Git's object files are read-only, which Windows refuses to delete."""
+    if os.name == "nt":
+        for folder, _, names in os.walk(root):
+            for name in names:
+                try:
+                    os.chmod(os.path.join(folder, name), stat.S_IWRITE)
+                except OSError:
+                    pass
+    shutil.rmtree(root, ignore_errors=True)
 
 
 def isolated_env(root: Path, lang: str) -> Dict[str, str]:
@@ -207,6 +220,6 @@ def run(out: Callable[[str], None], keep: bool = False) -> int:
         if keep:
             out(i18n.t("cli.demo_kept", path=root))
         else:
-            shutil.rmtree(root, ignore_errors=True)
+            _remove(root)
     out(i18n.t("cli.demo_next"))
     return rc

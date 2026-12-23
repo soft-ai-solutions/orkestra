@@ -496,6 +496,7 @@ class TestHooksAndCost(FW):
         self.assertEqual(keys, ["hooks_degraded"])
         self.assertIn("guards.py:137", self.sent[0][1])
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_a_dozen_unchanged_runs_cost_next_to_nothing(self):
         for i in range(12):
             self.make_run(rid=f"{i:03d}-r", rows=[row(T0 + k, "tool", tool="Edit", what=f"f{k}.py") for k in range(300)])
