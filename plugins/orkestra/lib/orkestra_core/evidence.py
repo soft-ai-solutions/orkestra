@@ -202,7 +202,7 @@ def _project_test_corpus(project: Path, limit_files: int = 4000, limit_bytes: in
             if count >= limit_files or total >= limit_bytes:
                 return "\n".join(chunks)
             p = Path(root) / name
-            rel = str(p.relative_to(project))
+            rel = p.relative_to(project).as_posix()
             if not TEXT_EXT.search(rel):
                 continue
             if not is_test_path(rel) and "test" not in name.lower():

@@ -121,6 +121,7 @@ class BridgeEnginesTest(unittest.TestCase):
         states = sorted((self.ws / project / ".orkestra" / "runs").glob("*/state.json"))
         return json.loads(states[-1].read_text())
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_1_cursor_job_from_start_to_reply_and_auto_resume(self):
         code, job = self.call("POST", "/jobs", {"project": "demo", "request": "öncelik ekle; ben karar verici olayım", "chat_id": "42",
                                                 "engine": "cursor"})
@@ -158,6 +159,7 @@ class BridgeEnginesTest(unittest.TestCase):
         code, listing = self.call("GET", f"/jobs/{job['id']}")
         self.assertEqual(listing["engine"], "cursor")
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_2_engine_word_in_the_chat_command(self):
         def yap(text):
             code, body = self.call("POST", "/telegram", {"chat_id": "42", "text": text})
@@ -193,6 +195,7 @@ class BridgeEnginesTest(unittest.TestCase):
         self.assertEqual(self.run_state("demo4")["engine"], "claude")
         self.assertEqual(self.run_state("demo5")["engine"], "claude")
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_copilot_engine_word_in_the_telegram_command(self):
         code, body = self.call("POST", "/telegram", {
             "chat_id": "42", "text": "/yap copilot: copilot2 küçük bir iş yap"})
@@ -242,6 +245,7 @@ class BridgeEnginesTest(unittest.TestCase):
         self.assertEqual(got[6], ["cursor", "cursor", "x y"])
         self.assertEqual(got[7], [None, "cursor", "x y"])               # the project named "cursor", default engine
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_copilot_engine_honors_explicit_model_and_effort(self):
         code, catalog = self.call("GET", "/engines?project=demo")
         self.assertEqual(code, 200)
@@ -282,6 +286,7 @@ class BridgeEnginesTest(unittest.TestCase):
         self.assertEqual(status, "error")                                   # not "running" for ever
         self.assertIn("başlatılamadı", message)
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_7_hooks_are_checked_before_every_cursor_turn(self):
         code, job = self.call("POST", "/jobs", {"project": "demo6", "request": "öncelik ekle; ben karar verici olayım", "chat_id": "66",
                                                 "engine": "cursor"})
@@ -303,6 +308,7 @@ class BridgeEnginesTest(unittest.TestCase):
         rows = [json.loads(x) for x in next((self.ws / "demo6" / ".orkestra" / "runs").glob("*/activity.jsonl")).read_text().splitlines()]
         self.assertIn("idle", [r["kind"] for r in rows])                       # a print-mode turn ends in the log
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_5_doctor_mentions_the_optional_engine(self):
         # stdin is a pipe nobody closes — a terminal. 2026-10-06: install.sh, run by hand, stopped here: the doctor's
         # `claude plugin list` inherited the keyboard, waited 60 s and the doctor died with a traceback.

@@ -95,22 +95,22 @@ def init_project(project: Path) -> List[str]:
     for d in (paths.memory_dir(project) / "specs", paths.features_dir(project), paths.runs_dir(project)):
         if not d.exists():
             d.mkdir(parents=True, exist_ok=True)
-            created.append(str(d.relative_to(project)))
+            created.append(d.relative_to(project).as_posix())
     gi = ok / ".gitignore"
     if not gi.exists():
         write_text_atomic(gi, "# orkestra: machine state, backups and logs stay local\nruns/\n*.lock\ncurrent\n")
-        created.append(str(gi.relative_to(project)))
+        created.append(gi.relative_to(project).as_posix())
     for name in ("PROJECT.md", "FEATURES.md", "DECISIONS.md", "LEARNINGS.md"):
         target = paths.memory_dir(project) / name
         if not target.exists():
             tpl = read_text(i18n.template_dir(TEMPLATES) / "memory" / name) or f"# {name[:-3]}\n"
             write_text_atomic(target, tpl.replace("{{project}}", project.name))
-            created.append(str(target.relative_to(project)))
+            created.append(target.relative_to(project).as_posix())
     cfgp = paths.project_config_path(project)
     if not cfgp.exists():
         cfg = {"gates": G.detect(project), "gates_confirmed": False, "ui": {"kind": "unknown"}, "notes": ""}
         paths.save_project_config(project, cfg)
-        created.append(str(cfgp.relative_to(project)))
+        created.append(cfgp.relative_to(project).as_posix())
     from . import memory as M
     M.observe(project)
     return created

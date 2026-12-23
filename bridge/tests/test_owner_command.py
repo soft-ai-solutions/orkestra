@@ -131,6 +131,7 @@ class OwnerJobE2E(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertIn("owner command", body["error"])
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_owner_job_runs_with_the_best_model_and_the_grant_until_it_ends(self):
         before = len(self.calls())
         job = self.start("make the button blue and ship it", engine="cursor", chat_id="42", source="openclaw",
@@ -158,6 +159,7 @@ class OwnerJobE2E(unittest.TestCase):
             time.sleep(0.1)
         self.assertFalse(grant.exists())
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_a_stalled_owner_job_is_continued_longer_than_a_plain_one(self):
         before = len(self.calls())
         owner = self.start("stall on the owner job", chat_id="42", source="openclaw", owner=True)
@@ -240,6 +242,7 @@ class ClientOwnerAndRevive(unittest.TestCase):
         self.assertEqual(out["state"], "started")
         self.assertTrue(started[0][-2].endswith("orkestra_bridge.py"))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_ensure_on_macos_asks_launchd_first(self):
         runs = []
 
@@ -257,6 +260,7 @@ class ClientOwnerAndRevive(unittest.TestCase):
         self.assertEqual(runs[0][:2], ["launchctl", "kickstart"])
         self.assertNotIn("-k", runs[0])                     # never restarts a running bridge
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_apps_are_checked_before_they_are_opened(self):
         self.assertEqual(self.C.ensure_app("../evil")["state"], "invalid")
         self.assertEqual(self.C.ensure_app("Surely Not Installed 123")["state"],

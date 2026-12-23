@@ -53,11 +53,11 @@ class TestParserFixes(unittest.TestCase):
 
     def test_bsd_sed_in_place_targets_the_file_not_the_script(self):
         seg = sp.segments("sed -i '' '/not.toContain(\"ab\");/d' __tests__/a.test.ts")[0]
-        self.assertEqual(guards.bash_write_targets(seg, "/w/proj"), ["/w/proj/__tests__/a.test.ts"])
+        self.assertEqual([Path(x) for x in guards.bash_write_targets(seg, "/w/proj")], [Path(x).resolve() for x in ["/w/proj/__tests__/a.test.ts"]])
         self.assertFalse(decide(bash("sed -i '' '/@ts-expect-error duplex is required/d' src/a.ts",
                                      agent="orkestra:implementer"), binding()).denied)
         # GNU form still works, and a real outside write is still blocked
-        self.assertEqual(guards.bash_write_targets(sp.segments("sed -i 's/a/b/' x.py")[0], "/w/proj"), ["/w/proj/x.py"])
+        self.assertEqual([Path(x) for x in guards.bash_write_targets(sp.segments("sed -i 's/a/b/' x.py")[0], "/w/proj")], [Path(x).resolve() for x in ["/w/proj/x.py"]])
         self.assertTrue(decide(bash("sed -i '' 's/a/b/' /w/other/x.py"), binding()).denied)
 
     def test_globbed_temp_path_is_temp(self):

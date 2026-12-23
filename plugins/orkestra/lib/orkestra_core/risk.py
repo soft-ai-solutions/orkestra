@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import os
+import posixpath
 import re
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -61,6 +62,19 @@ _TEMP_PREFIXES = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folde
 # ---------------------------------------------------------------- path helpers
 
 
+# Commands and paths are read as text with `/` between the parts, on every system (Git Bash and the engines' file tools
+# also write `C:/x`); on Windows `\\` is turned into `/` first.
+_DRIVE = re.compile(r"^[A-Za-z]:/")
+
+
+def _slashes(path: str) -> str:
+    return path.replace("\\", "/") if os.name == "nt" else path
+
+
+def _absolute(path: str) -> bool:
+    return path.startswith("/") or bool(_DRIVE.match(path))
+
+
 def _expand(path: str, home: str) -> str:
     if path == "~" or path.startswith("~/"):
         return (home.rstrip("/") + path[1:]) if home else path
@@ -78,7 +92,7 @@ def _is_temp(path: str) -> bool:
     if path.startswith(_TEMP_PREFIXES):
         return True
     tmp = os.environ.get("TMPDIR", "").rstrip("/")
-    return bool(tmp) and path.startswith(tmp + "/")
+    return bool(tmp) and path.startswith(tmp + "/") or os.name == "nt" and guards._is_temp(path)
 
 
 # A path can only match a secret glob if it contains that glob's longest literal run: a cheap test that keeps the
@@ -151,14 +165,14 @@ def _rm_codes(seg: Segment, project: str, home: str) -> List[str]:
         if t in ("/", "~", "*", ".*") or "$" in t or "`" in t or "__SUBST__" in t:
             return ["rm_outside"]
         if t.startswith("~"):
-            full = os.path.normpath(_expand(t, home)) if home and t.startswith("~/") else ""
+            full = posixpath.normpath(_expand(t, home)) if home and t.startswith("~/") else ""
             if not full or full == proj or not _under(full, proj):
                 return ["rm_outside"]
             continue
         if t == ".." or t.startswith("../") or "/../" in t or t.endswith("/.."):
             return ["rm_outside"]
-        if t.startswith("/"):
-            full = os.path.normpath(t)
+        if _absolute(t):
+            full = posixpath.normpath(t)
             if _under(full, proj):
                 continue
             if _is_temp(full + "/") and full not in ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders"):
@@ -499,10 +513,10 @@ def _bash(cmd: str, project: str, home: str) -> Set[str]:
         p, a = seg.program, seg.args
         if p == "cd":
             arg = next((x for x in a if not x.startswith("-")), "")
-            if arg.startswith("/"):
-                cwd = os.path.normpath(arg)
+            if _absolute(arg):
+                cwd = posixpath.normpath(arg)
             elif arg and cwd and not arg.startswith(("~", "$", "`")):
-                cwd = os.path.normpath(os.path.join(cwd, arg))
+                cwd = posixpath.normpath(posixpath.join(cwd, arg))
             else:
                 cwd = ""
             continue
@@ -717,6 +731,7 @@ _GIT_INTERNAL = re.compile(r"(?:^|/)\.git/")
 
 def _file_codes(path: str, project: str, home: str, writing: bool) -> Set[str]:
     out: Set[str] = set()
+    path = _slashes(path)
     if _is_secret(path, home):
         out.add("secrets_read" if not writing else "secret_edit")
     if not writing:
@@ -727,7 +742,7 @@ def _file_codes(path: str, project: str, home: str, writing: bool) -> Set[str]:
     if _CI_PATH.search(p):
         out.add("ci_edit")
     if project:                               # without a known project there is no "outside"
-        full = os.path.normpath(p if p.startswith(("/", "~")) else os.path.join(project, p))
+        full = posixpath.normpath(p if _absolute(p) or p.startswith("~") else posixpath.join(project, p))
         if not _under(full, project) and not _is_temp(full + "/"):
             out.add("outside_write")
     return out
@@ -797,7 +812,7 @@ def _decide(tool: str, what: str, project: str, home: str) -> Optional[Tuple[str
 def classify(tool: str, what: str, project: str = "", home: str = "") -> Optional[Dict[str, str]]:
     """None, or {"level": "high"|"medium", "code": <code>, "label": <short label in the current language>}."""
     try:
-        got = _decide(str(tool or ""), str(what or ""), str(project or ""), str(home or ""))
+        got = _decide(str(tool or ""), str(what or ""), _slashes(str(project or "")), _slashes(str(home or "")))
         if got is None:
             return None
         return {"level": got[0], "code": got[1], "label": i18n.t("risk.r_" + got[1])}

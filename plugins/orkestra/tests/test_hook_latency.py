@@ -131,6 +131,7 @@ class TestGuardDecisionsAreUnchanged(Sandbox):
         self.assertTrue(any(r[0] == "Bash" and "<<" in r[1]["command"] for r in rows))
         self.assertTrue(0.15 < sum(r[8] for r in rows) / len(rows) < 0.6)     # neither all denied nor all allowed
 
+    @helpers.posix_only("the decisions were recorded with POSIX paths")
     def test_every_recorded_decision_is_identical_in_process(self):
         bad = guard_corpus.check()
         shown = "\n".join(f"{r[0]} {json.dumps(r[1])[:100]} bind={r[4]} role={r[3]} grants={r[5]} -> {g} (recorded {r[8:]})"

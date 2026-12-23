@@ -907,5 +907,41 @@ class TestDiffInANarrowLocale(helpers.Sandbox):
         self.assertIn("DEĞİŞTİ", out)
 
 
+class TestWindowsDefectsFromCi(unittest.TestCase):
+    """Defects the first complete Windows run of the suite showed; the branches are exercised here on every system."""
+
+    def test_git_bash_drive_paths_name_the_real_drive(self):
+        from orkestra_core import util
+        with mock.patch.object(util.os.path, "exists", side_effect=lambda p: p in ("c:/", "d:/")):
+            self.assertEqual(util.windows_drive_path("/c/Users/x"), "C:/Users/x")
+            self.assertEqual(util.windows_drive_path("/d"), "D:/")
+            for same in ("/w/proj", "/tmp/x", "/", "", "c/x", "/cc/x", "C:/x"):
+                self.assertEqual(util.windows_drive_path(same), same)
+
+    def test_a_program_cmd_exe_does_not_know_is_a_missing_tool(self):
+        from orkestra_core import gates
+        said = "'orkestra-no-such-tool' is not recognized as an internal or external command"
+        turkish = "'orkestra-no-such-tool' iç ya da dış komut olarak tanınmıyor"
+        for windows, code, text, want in ((True, 1, said, True), (True, 1, turkish, True), (True, 9009, "", True),
+                                          (True, 1, "1 test failed", False), (False, 1, said, False)):
+            with self.subTest(windows=windows, code=code, text=text), mock.patch.object(gates, "_IS_WINDOWS", windows):
+                self.assertEqual(gates.is_env_error(code, text, "orkestra-no-such-tool --all"), want)
+        with mock.patch.object(gates, "_IS_WINDOWS", True):         # the program exists: its own failure that quotes its name
+            self.assertFalse(gates.is_env_error(1, "'git' failed", "git x"))
+
+    def test_a_state_file_that_is_being_replaced_is_read_again(self):
+        from orkestra_core import util
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td, "s.json")
+            path.write_text('{"a": 1}', encoding="utf-8")
+            answers = [PermissionError(13, "busy"), PermissionError(13, "busy"), open(path, encoding="utf-8")]
+            with mock.patch.object(util, "_IS_WINDOWS", True), mock.patch.object(util.time, "sleep"), \
+                    mock.patch("builtins.open", side_effect=answers):
+                self.assertEqual(util.read_json(path), {"a": 1})
+            with mock.patch.object(util, "_IS_WINDOWS", False), \
+                    mock.patch("builtins.open", side_effect=PermissionError(13, "no")):
+                self.assertRaises(PermissionError, util.read_json, path)      # POSIX: final at once
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -156,9 +156,9 @@ class TestParallelWave(unittest.TestCase):
     def _rec(self, name, sleep=0.0, code=0):
         d = self.td / "rec"
         d.mkdir(exist_ok=True)
-        script = (f"import time,sys; f=open({str(d / name)!r},'w'); f.write(str(time.time())); f.flush(); "
+        script = (f"import time,sys; f=open({(d / name).as_posix()!r},'w'); f.write(str(time.time())); f.flush(); "
                   f"time.sleep({sleep}); f.write(' '+str(time.time())); f.close(); sys.exit({code})")
-        return f'{PY} -c "{script}"'
+        return helpers.sh(f'{PY} -c "{script}"')
 
     def _span(self, name):
         a, b = (self.td / "rec" / name).read_text().split()
@@ -191,7 +191,7 @@ class TestParallelWave(unittest.TestCase):
 
     def test_parallel_one_is_the_serial_config_order(self):
         order = self.td / "order"
-        gates = [{"name": n, "cmd": f"echo {n} >> {shlex.quote(str(order))}", "kind": k}
+        gates = [{"name": n, "cmd": helpers.sh(f"echo {n} >> {shlex.quote(str(order))}"), "kind": k}
                  for n, k in (("e2e", "e2e"), ("test", "test"), ("build", "build"))]
         G.run_all(self.td, gates, self.td / "logs", "t", parallel=1)
         self.assertEqual(order.read_text().split(), ["e2e", "test", "build"])
@@ -256,7 +256,7 @@ class RunBase(helpers.Sandbox):
     def set_gates(self, gates):
         p = self.proj / ".orkestra" / "config.json"
         cfg = json.loads(p.read_text())
-        cfg["gates"] = gates
+        cfg["gates"] = [dict(g, cmd=helpers.sh(g["cmd"])) for g in gates]
         p.write_text(json.dumps(cfg))
 
     def verify_doc(self):

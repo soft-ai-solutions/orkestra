@@ -208,7 +208,7 @@ class TestBridgeCardBugs(unittest.TestCase):
             "const keys = ['activity.perm_wait','activity.api_error','activity.loop','jobs.refresh_failed','flowcard.gate_none'];"
             "console.log(JSON.stringify(Object.fromEntries(keys.map((key) => [key, {en: t('en', key), tr: t('tr', key)}]))));"
         )
-        ran = subprocess.run([NODE, "-e", code], capture_output=True, text=True)
+        ran = subprocess.run([NODE, "-e", code], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         got = json.loads(ran.stdout)
         for kind, (en_label, tr_label) in BADGES.items():

@@ -132,6 +132,7 @@ class CancelWins(JobBase):
 
 
 class TurnEnd(JobBase):
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_a_failure_after_the_agent_exits_does_not_leave_the_job_running(self):
         job = self.job()
         cfg = self.cfg(self.agent(QUICK))
@@ -308,6 +309,7 @@ class Http(JobBase):
 
 
 class Launchd(JobBase):
+    @unittest.skipIf(os.name == "nt", "launchd is macOS only")
     def test_the_login_item_is_valid_for_any_path(self):
         with mock.patch.dict(os.environ, {"HOME": str(self.tmp), "PATH": "/opt/R&D/bin:/a<b>/bin"}), \
                 mock.patch.object(B.sys, "platform", "darwin"), mock.patch("builtins.print"):

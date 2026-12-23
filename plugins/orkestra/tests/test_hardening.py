@@ -666,6 +666,7 @@ class TestStallAndWatchdog(unittest.TestCase):
         cmd = rows + [{"ts": self.NOW - 700, "agent": "orkestra:implementer", "kind": "tool", "tool": "Bash", "what": "npm test"}]
         self.assertEqual(T.classify(st, cmd, pending, now=self.NOW, wd=self.WD)["key"], "agents")   # a long test run
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_headless_run_that_died_inside_a_command_can_be_resumed(self):
         d = W.resume_decision(view(cls=3), wcfg(), {}, 10_000.0)
         self.assertTrue(d["resume"] and d["needs_dead_process"])
@@ -942,6 +943,7 @@ class TestSecondReviewUnits(unittest.TestCase):
             d = decide(bash(cmd, cwd=cwd), binding())
             self.assertTrue(d.denied and d.guard == "internals", cmd)
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_only_a_process_that_carries_the_session_id_is_our_resume(self):
         """N10 — any command line containing "claude" used to count."""
         proc = subprocess.Popen([helpers.sys.executable, "-c", "import time; time.sleep(30)", "/Users/x/.claude/plugins/y",

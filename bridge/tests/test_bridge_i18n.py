@@ -386,9 +386,10 @@ class TestMessages(Sandbox):
             self.assertEqual(produce(), want, code)
 
     def test_project_and_engine_errors(self):
+        shown = B.OP.display_path(self.ws)              # `~/…` where the temp folder is inside the home folder (Windows)
         for text, en, tr in (
             ("../etc", "invalid project name: '../etc'", "geçersiz proje adı: '../etc'"),
-            ("nope", f"project not found: nope (workspace: {self.ws})", f"proje bulunamadı: nope (workspace: {self.ws})"),
+            ("nope", f"project not found: nope (workspace: {shown})", f"proje bulunamadı: nope (workspace: {shown})"),
             ("secret-proj", "secret-proj is not in the bridge allowed_projects list",
              "secret-proj bridge allowed_projects listesinde değil"),
         ):
@@ -1127,6 +1128,7 @@ class TestEnglishBridgeEndToEnd(unittest.TestCase):
         self.assertTrue(self.en.call("POST", "/jobs?lang=", {"project": "nope", "request": "x"})[1]["error"]
                         .startswith("project not found"))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_the_live_view_is_written_in_the_language_the_request_asks_for(self):
         live = LiveBridge(self.tmp, "perreq", "tr")
         self.addCleanup(live.stop)
@@ -1160,6 +1162,7 @@ class TestEnglishBridgeEndToEnd(unittest.TestCase):
             self.assertTrue(body["error"].startswith(engine), body)
         self.assertIsNone(TR_LETTERS.search(self.en.call("POST", "/jobs", {"project": "nope", "request": "do it"})[1]["error"]))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_job_lifecycle_in_english(self):
         bridge = self.en
         code, job = bridge.call("POST", "/jobs", {"project": "demo", "request": "add a priority field; let me decide", "chat_id": "42"})
@@ -1190,6 +1193,7 @@ class TestEnglishBridgeEndToEnd(unittest.TestCase):
         self.assertEqual(bridge.say("/cancel"), "No open job.")
         self.assertEqual(bridge.say("/status", chat="77").splitlines()[0], "No job has been started from this chat.")
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_turkish_bridge_keeps_speaking_turkish(self):
         bridge = self.tr
         code, job = bridge.call("POST", "/jobs", {"project": "demo3", "request": "öncelik ekle; ben karar verici olayım", "chat_id": "42"})
@@ -1205,6 +1209,7 @@ class TestEnglishBridgeEndToEnd(unittest.TestCase):
         self.assertIn("Bu sohbetin işleri:", bridge.say("/status"))                              # the English word works too
         self.assertTrue(bridge.say("/cancel").startswith(f"İptal edildi: {job['id']}"))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_auto_resume_cap_message_in_english(self):
         bridge = self.en
         code, job = bridge.call("POST", "/jobs", {"project": "demo2", "request": "add a priority field; let me decide", "chat_id": "44"})

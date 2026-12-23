@@ -348,6 +348,7 @@ class TestWatchdogHeadlines(WatchdogBase):
                 self.assertEqual(W._message(self.view(since=None, text="s")), want)
                 self.assertEqual(W._message(self.view(since=0, text="s")), want)
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_the_resume_decision_names_the_silence_in_the_users_language(self):
         cfg = {"watchdog": {"auto_resume": "headless", "max_auto_resumes": 3, "lease_seconds": 120}}
         with lang("en"):
@@ -384,6 +385,7 @@ class TestWatchdogOutput(WatchdogBase):
         self.assertEqual((out["en"]["auto_resume"], out["en"]["notify"]), (out["tr"]["auto_resume"], out["tr"]["notify"]))
         self.assertNotEqual(out["en"]["message"], out["tr"]["message"])
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_auto_resume_limit_and_the_engines_own_resume_command(self):
         self.config(auto_resume="all", max_auto_resumes=3, macos_notify=False)
         book = {"resumes": {"/w/demo|001-x": {"count": 3, "last": 0}}}
@@ -394,6 +396,7 @@ class TestWatchdogOutput(WatchdogBase):
             tr = self.run_main([self.view(sid=sid)], "tr", dry_run=True).splitlines()[0]
             self.assertTrue(tr.endswith(f" → otomatik devam sınırı aşıldı, senin devam ettirmen gerekiyor ({cmd})"), tr)
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_auto_resume_limit_blocks_the_run_so_it_stops_showing_as_running(self):
         # 2026-11: a run whose session vanished stayed "active" for 4.5 days after the third failed resume
         self.config(auto_resume="all", max_auto_resumes=3, macos_notify=False)
@@ -410,6 +413,7 @@ class TestWatchdogOutput(WatchdogBase):
             if code == "en":
                 self.assertNotRegex(want, TR_LETTERS)
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_a_resumed_run_says_which_attempt(self):
         self.config(auto_resume="all", macos_notify=False)
         for code, want in (("en", " → auto-resumed (attempt 1)"), ("tr", " → otomatik devam ettirildi (deneme 1)")):
@@ -492,6 +496,7 @@ class TestWatchdogOnWindows(WatchdogBase):
             self.assertTrue(W._pid_alive(4242))
             self.assertFalse(W._pid_alive(4243))
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_no_auto_resume_on_windows_only_a_notification(self):
         cfg = {"watchdog": {"auto_resume": "all", "max_auto_resumes": 3, "lease_seconds": 120}}
         with mock.patch.object(W, "_IS_WINDOWS", True):
@@ -703,6 +708,7 @@ class TestCursorHookPortability(helpers.Sandbox):
                                 (["C:\\"], True)):
                 self.assertIs(C._related("C:\\Users\\me\\Projects\\demo", {"workspace_roots": roots}), want, roots)
 
+    @helpers.posix_only("a backslash cannot be part of a file name on Windows")
     def test_a_transcript_path_with_backslashes_is_found(self):
         conv = "11111111-2222-4333-8444-555555555555"
         # on POSIX a file whose NAME holds backslashes stands in for a Windows path (isfile() only needs it to exist)

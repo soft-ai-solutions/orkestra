@@ -117,6 +117,7 @@ class TestBridgeFailover(TurnBase):
     def chain(self, *profiles):
         (self.home / "config.json").write_text(json.dumps({"engine": {"chain": list(profiles)}}))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_a_limit_moves_the_job_to_the_next_profile_with_its_account_and_model(self):
         self.chain({"name": "first", "engine": "claude", "bin": self.a, "model": "claude-opus-5-5"},
                    {"name": "second", "engine": "claude", "bin": self.b, "config_dir": self.acct_b,
@@ -141,6 +142,7 @@ class TestBridgeFailover(TurnBase):
         self.assertTrue(FB.limited_until(self.home, profile))
         self.assertTrue(any("second" in str(n.get("last_message")) for n in self.notified))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_every_profile_limited_hands_the_job_back_without_auto_resume(self):
         self.chain({"name": "only", "engine": "claude", "bin": self.a})
         profile = FB.chain(B.OP.global_config())[0]
@@ -191,6 +193,7 @@ class TestBridgeFailover(TurnBase):
         self.assertEqual(saved["last_message"], t("bridge.turn.limit_wait"))
         self.assertEqual(B.limit_retry_tick(self.cfg(self.a)), [])     # still cooling down: nothing starts
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_owner_job_waits_at_the_limit_and_continues_when_a_profile_resets(self):
         self.chain({"name": "only", "engine": "claude", "bin": self.a})
         profile = FB.chain(B.OP.global_config())[0]

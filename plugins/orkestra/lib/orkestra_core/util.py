@@ -97,9 +97,16 @@ def write_text_atomic(path: Path, text: str) -> None:
 
 
 def read_json(path: Path, default: Any = None) -> Any:
+    tries = 40 if _IS_WINDOWS else 1        # Windows: a reader is refused for the moment the file is being replaced
     try:
-        with open(path, "r", encoding="utf-8-sig") as fh:          # a BOM (Windows editors) is not corruption
-            return json.load(fh)
+        for left in range(tries - 1, -1, -1):
+            try:
+                with open(path, "r", encoding="utf-8-sig") as fh:          # a BOM (Windows editors) is not corruption
+                    return json.load(fh)
+            except PermissionError:
+                if not left:
+                    raise
+                time.sleep(0.01)
     except (FileNotFoundError, NotADirectoryError):
         return default
     except ValueError:              # not JSON, or not even text (UnicodeDecodeError): the same as "nothing usable"
@@ -435,7 +442,16 @@ def is_relative_to(path: Path, base: Path) -> bool:
         return False
 
 
+def windows_drive_path(p: str) -> str:
+    """Git Bash's `/c/Users/x` as `C:/Users/x`, when that drive exists (that is what Git Bash itself does)."""
+    if len(p) >= 2 and p[0] == "/" and p[1].isalpha() and p[2:3] in ("", "/") and os.path.exists(p[1] + ":/"):
+        return p[1].upper() + ":/" + p[3:]
+    return p
+
+
 def resolve_path(p: str, cwd: Optional[str] = None) -> Path:
+    if _IS_WINDOWS:
+        p, cwd = windows_drive_path(p), windows_drive_path(cwd) if cwd else cwd
     path = Path(os.path.expanduser(p))
     if not path.is_absolute():
         path = Path(cwd or os.getcwd()) / path

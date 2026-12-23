@@ -122,6 +122,12 @@ def _norm_path_markers(p: str) -> str:
     return p.replace("\\", "/") if os.name == "nt" or _WINDOWS_PATH.match(p) else p
 
 
+def without_unix_drive(p: str) -> str:
+    """Windows: Git Bash's `/tmp/x` and `/dev/null` come out of resolve_path as `D:/tmp/x`, `D:/dev/null`. They mean the
+    temp folder and a device, so the drive is dropped again for the temp checks. Anything else is returned as it is."""
+    return p[2:] if os.name == "nt" and p[1:3] == ":/" and (p[2:] + "/").startswith(TEMP_PREFIXES) else p
+
+
 def _windows_temp_roots() -> list:
     roots = []
     for key in ("TEMP", "TMP", "LOCALAPPDATA"):
@@ -137,19 +143,21 @@ def _windows_temp_roots() -> list:
 
 
 def _is_temp(p: str) -> bool:
-    n = _norm_path_markers(p)
+    n = without_unix_drive(_norm_path_markers(p))
     tmpdir = _norm_path_markers(os.environ.get("TMPDIR", "")).rstrip("/")
     if n.startswith(TEMP_PREFIXES) or n == "/dev/null":
         return True
     if tmpdir and n.casefold().startswith(tmpdir.casefold() + "/"):
         return True
+    if tmpdir and os.name == "nt" and n.casefold().startswith(_norm_path_markers(os.path.abspath(tmpdir)).casefold() + "/"):
+        return True             # TMPDIR written the Git Bash way (`/x/tmp`), the target already resolved (`C:/x/tmp/…`)
     cf = n.casefold()
     return any(cf.startswith(r) for r in _windows_temp_roots())
 
 
 def _is_temp_subdir(base: str) -> bool:
     """Directory strictly below a temp root (scratch dirs), not the root itself."""
-    b = _norm_path_markers(base).rstrip("/").casefold() + "/"
+    b = without_unix_drive(_norm_path_markers(base)).rstrip("/").casefold() + "/"
     roots = [r for r in TEMP_PREFIXES if r != "/dev/"]
     tmpdir = _norm_path_markers(os.environ.get("TMPDIR", ""))
     if tmpdir:
@@ -1756,6 +1764,8 @@ def _is_cursor_agent_scratch(path: str) -> bool:
 def _classify(path: str, project: Path, feature_dir: Path) -> str:
     # compared case-insensitively: on a macOS volume `.ORKESTRA/runs/x/approval.json` IS the machine state
     path = str(path).casefold()
+    if os.name == "nt":
+        path = path.replace("\\", "/")
     project, feature_dir = Path(str(project).casefold()), Path(str(feature_dir).casefold())
     if _is_cursor_agent_scratch(path):
         return "temp"

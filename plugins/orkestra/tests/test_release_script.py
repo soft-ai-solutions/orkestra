@@ -179,6 +179,7 @@ class TestDryRunAndRefusals(Fixture):
         self.assertEqual(cp.returncode, 1)
         self.assertIn("Unreleased", cp.stderr)
 
+    @helpers.posix_only("scripts/release.sh is a POSIX shell script")
     def test_a_folder_that_is_not_a_git_repository_is_refused(self):
         shutil.rmtree(self.repo / ".git")
         cp = self.release(NEW)
@@ -209,6 +210,7 @@ class TestApply(Fixture):
         notes = (self.repo / "dist" / ("release-notes-%s.md" % NEW)).read_text(encoding="utf-8")
         self.assertEqual(notes, "### Added\n- a thing\n")
 
+    @helpers.posix_only("scripts/release.sh is a POSIX shell script")
     def test_the_archive_and_sha256sums_match(self):
         cp = self.apply()
         dist = self.repo / "dist"

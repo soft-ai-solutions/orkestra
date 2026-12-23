@@ -87,7 +87,7 @@ def detect(project: Path) -> List[Dict[str, Any]]:
             if (project / parent).is_dir():
                 subs += sorted(p for p in (project / parent).iterdir() if p.is_dir() and not p.name.startswith("."))
         for sub in subs[:12]:
-            rel = str(sub.relative_to(project))
+            rel = sub.relative_to(project).as_posix()
             prefix = sub.name
             _detect_dir(sub, rel, lambda g, prefix=prefix: add(dict(g, name=f"{prefix}:{g['name']}")))
     if not gates and (project / "android").is_dir():
@@ -207,11 +207,11 @@ def _detect_dir(d: Path, cwd: str, add: Any) -> None:
     else:
         test_projs = sorted(p for p in d.glob("*/*/*.csproj") if "test" in p.name.lower())[:3]
         for tp in test_projs:
-            rel = str(tp.parent.relative_to(d))
+            rel = tp.parent.relative_to(d).as_posix()
             add(_gate("dotnet-test", f"dotnet test {rel} --nologo -v q", "test", timeout=1800, cwd=cwd))
         # no test project two levels down: one solution / project set one level down (src/App.sln, src/App.csproj)
         for np_ in ([] if test_projs else (sorted(d.glob("*/*.sln"))[:1] or sorted(d.glob("*/*.csproj"))[:3])):
-            rel = str(np_.relative_to(d))
+            rel = np_.relative_to(d).as_posix()
             if "test" not in np_.name.lower():
                 add(_gate("dotnet-build", f"dotnet build {rel} --nologo -v q", "build", timeout=1800, cwd=cwd))
             if np_.suffix == ".sln" or "test" in np_.name.lower():
@@ -433,9 +433,13 @@ def is_env_error(code: int, output: str, cmd: str = "") -> bool:
     """True when a failed gate could not run at all (missing tool or dependency), as opposed to a real failure.
     A missing module counts only when it is the gate's own tool (pytest, the `-m` module) or a bare JS package;
     code under test that fails to import ('No module named app.x', "Cannot find module './x'", TS2307) is a real red."""
-    if code in (126, 127):
+    if code in (126, 127) or code == 9009:                 # 9009: cmd.exe in a batch file
         return True
     tail = tail_lines(output, 30, 3000)
+    # cmd.exe answers a missing program with exit 1 and a sentence in the language of the system that quotes its name
+    first = re.match(r"\s*([\w.+-]+)", cmd or "")
+    if _IS_WINDOWS and code == 1 and first and f"'{first.group(1)}'" in tail and not shutil.which(first.group(1)):
+        return True
     if _ENV_ERROR_RE.search(tail):
         return True
     own = set(_PY_TOOL_MODULES)

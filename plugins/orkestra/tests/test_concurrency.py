@@ -520,7 +520,7 @@ state.set_active_run(Path("/stress/p%d" % cfg["wid"]), cfg["rid"])
 '''
         self.run_workers(body)
         got = ST.active_runs()
-        self.assertEqual(sorted(got), sorted(f"/stress/p{i}" for i in range(self.N)))
+        self.assertEqual(sorted(got), sorted(str(Path(f"/stress/p{i}")) for i in range(self.N)))
 
 
 # ---------------------------------------------------------------- (d) git calls
@@ -664,6 +664,7 @@ class TestBaselines(Base):
         (self.proj / "src/brand_new.py").write_text("def test_n():\n    pass\n")
         return sorted(files) + ["src/brand_new.py", "src/renamed_to.py"]
 
+    @helpers.posix_only("the fixture uses file names Windows does not allow")
     def test_batched_baselines_equal_git_show_and_the_local_copies(self):
         rels = self.mixed_repo()
         got = E.baseline_contents(self.proj, self.rdir, rels)
@@ -689,6 +690,7 @@ class TestBaselines(Base):
         self.assertEqual(S.git_blobs(fresh, ["a.py"]), {"a.py": None}, "no commit yet: nothing is in HEAD")
         self.assertEqual(S.git_blobs(self.proj, []), {})
 
+    @helpers.posix_only("the fixture uses file names Windows does not allow")
     def test_test_files_state_matches_the_per_file_implementation(self):
         self.mixed_repo()
         want = old_test_files_state(self.proj, self.rdir)
@@ -696,6 +698,7 @@ class TestBaselines(Base):
         self.assertIn("src/grows.rs", want)
         self.assertIn("src/brand_new.py", want)
 
+    @helpers.posix_only("the fixture uses file names Windows does not allow")
     def test_integrity_problems_are_found_with_one_batched_call(self):
         self.mixed_repo()
         rec = GitRecorder()

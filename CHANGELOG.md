@@ -10,6 +10,10 @@ Every defect below was reproduced first and has a test that fails without the fi
   or Node), more write targets (`curl -o`, `tar -C`, `sed -Ei`) and more publish commands (`wrangler pages deploy`,
   `cargo publish`, `./deploy.sh`) are now seen. Copilot's and VS Code's own file tools reach the file guards. A command
   inside more than 64 open `( … )` is refused: a long run of `$((` made the check quadratic, long enough to time out.
+- **Windows:** the first complete CI run there showed defects that are now fixed. Recorded file names always use `/`, so a
+  touched file matches what git reports; Git Bash paths (`/tmp/x`, `/dev/null`, `/c/Users/x`) are understood by the
+  guards and the risk labels; a gate whose program is missing counts as "could not run"; a state file that is being
+  replaced at that moment is read again instead of failing. Tests that need POSIX facilities are skipped there.
 - **Guards, fewer false refusals:** searching for the text `.env` in other files, `--exclude=.env`, `git push --help` and
   similar reads are allowed.
 - **Permission words:** a refusal, a question or a statement grants nothing ("don't open a PR", "commit edilmesin",

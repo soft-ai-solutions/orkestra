@@ -148,6 +148,7 @@ class TurnBase(unittest.TestCase):
 
 
 class TestTurnBudget(TurnBase):
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_wall_clock_budget_interrupts_the_turn_and_hands_the_job_back(self):
         agent = self.agent(SLEEPY)
         job = self.job()
@@ -164,6 +165,7 @@ class TestTurnBudget(TurnBase):
         self.assertFalse(alive(pid))
         self.assertEqual(len(self.notified), 1)
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_a_child_that_ignores_sigint_and_its_children_are_killed_after_the_grace(self):
         agent = self.agent(STUBBORN)
         job = self.job()
@@ -177,6 +179,7 @@ class TestTurnBudget(TurnBase):
         kid = int((self.tmp / "kid.pid").read_text())
         self.assertTrue(wait_for(lambda: not alive(kid), timeout=10), "the whole process group is gone")
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_activity_cap_interrupts_a_turn_with_no_run_activity_but_spares_a_running_command(self):
         runs = self.proj / ".orkestra" / "runs" / "001-x"
         runs.mkdir(parents=True)
@@ -203,6 +206,7 @@ class TestTurnBudget(TurnBase):
             B.cancel_job(B.load_job(job2["id"]))
         self.assertTrue(wait_for(lambda: not alive(B.load_job(job2["id"]).get("driver", {}).get("pid", 0) or 0)))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_no_budget_means_no_cap(self):
         agent = self.agent(QUICK)
         job = self.job()
@@ -215,6 +219,7 @@ class TestTurnBudget(TurnBase):
         self.assertNotIn("driver", fresh)
 
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_an_exited_agent_whose_orphan_holds_the_pipe_ends_the_turn_normally(self):
         # DL-03: the leader exited, a setsid descendant keeps stdout open; the turn must finish within the drain wait
         agent = self.agent(LEAKY)
@@ -238,6 +243,7 @@ class TestOneDriver(TurnBase):
         self.procs.append(proc)
         return proc
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_reply_is_refused_while_the_previous_driver_still_runs(self):
         sid = str(uuid.uuid4())
         proc = self.orphan(sid)
@@ -254,11 +260,13 @@ class TestOneDriver(TurnBase):
             B.reply_job(self.cfg("claude"), job, "go on")
             run.assert_called_once()
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_a_reused_pid_of_some_other_program_is_not_our_driver(self):
         proc = self.orphan("not-our-session")
         job = self.job(status="awaiting_user", driver={"pid": proc.pid, "pgid": proc.pid, "started": time.time()})
         self.assertEqual(B.driver_pid(job), 0)
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_restart_keeps_a_live_driver_and_forgets_a_dead_one(self):
         sid = str(uuid.uuid4())
         proc = self.orphan(sid)
@@ -271,6 +279,7 @@ class TestOneDriver(TurnBase):
             self.assertEqual(j["status"], "awaiting_user")
             self.assertEqual("driver" in j, keep, jid)
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_cancel_after_a_restart_kills_the_saved_process_group(self):
         sid = str(uuid.uuid4())
         proc = self.orphan(sid)
@@ -280,6 +289,7 @@ class TestOneDriver(TurnBase):
         self.assertTrue(wait_for(lambda: proc.poll() is not None, timeout=10))
         self.assertNotIn("driver", B.load_job(job["id"]))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_never_signals_the_bridges_own_group(self):
         job = self.job(status="awaiting_user", driver={"pid": os.getpid(), "pgid": os.getpgrp(), "started": time.time()})
         with mock.patch("os.killpg", side_effect=AssertionError("killpg of our own group")):
@@ -300,6 +310,7 @@ class TestLocksAndTimers(TurnBase):
             B.resume_now(self.cfg("claude"), job["id"])
         self.assertEqual(seen, [False])
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_auto_resume_timer_is_a_daemon(self):
         made = []
 

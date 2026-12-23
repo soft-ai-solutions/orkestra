@@ -81,6 +81,7 @@ class DashboardConsoleE2E(unittest.TestCase):
             time.sleep(0.2)
         self.fail(f"job {job_id} never {what}; last: {json.dumps(last)[:800]}")
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_the_whole_flow_from_the_page(self):
         from orkestra_core import console as CO
         from orkestra_core import monitor as MON

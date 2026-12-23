@@ -204,7 +204,8 @@ class TestConfigMerges(helpers.Sandbox):
 class TestPi(helpers.Sandbox):
     def test_windows_extension_names_a_real_interpreter(self):
         """Without `python3` on Windows the guard never answered, and no answer blocks every tool call."""
-        self.assertIn('const PYTHON = "python3";', PK.extension_text())
+        with mock.patch.object(PK, "_is_windows", return_value=False):
+            self.assertIn('const PYTHON = "python3";', PK.extension_text())
         with mock.patch.object(PK, "_is_windows", return_value=True):
             with mock.patch.object(PK, "hook_python", return_value=sys.executable):
                 PK.install()

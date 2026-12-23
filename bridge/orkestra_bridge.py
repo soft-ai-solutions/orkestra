@@ -156,7 +156,14 @@ def save_json(path: Path, data: Any, mode: int = 0o600) -> None:
         # created with its final mode: the bridge token is never readable by others, not even for a moment
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding="utf-8") as fh:
             fh.write(text)
-        os.replace(tmp, path)
+        for left in range(39 if os.name == "nt" else 0, -1, -1):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:             # Windows: another thread reads or replaces the file at this moment
+                if not left:
+                    raise
+                time.sleep(0.01)
     except BaseException:
         try:
             tmp.unlink()
@@ -1290,7 +1297,7 @@ def telegram_poller(cfg: Dict[str, Any], stop: threading.Event) -> None:
         return
     offset_file = HOME / "bridge" / "telegram-offset"
     try:
-        offset = int(offset_file.read_text())
+        offset = int(offset_file.read_text(encoding="utf-8"))
     except Exception:
         offset = 0
     log("telegram poller started")
@@ -1302,7 +1309,7 @@ def telegram_poller(cfg: Dict[str, Any], stop: threading.Event) -> None:
             for upd in data.get("result", []):
                 offset = max(offset, int(upd["update_id"]) + 1)
                 offset_file.parent.mkdir(parents=True, exist_ok=True)
-                offset_file.write_text(str(offset))
+                offset_file.write_text(str(offset), encoding="utf-8")
                 msg = upd.get("message") or {}          # edited messages are ignored on purpose
                 chat_id = str((msg.get("chat") or {}).get("id", ""))
                 sender = str((msg.get("from") or {}).get("id", ""))

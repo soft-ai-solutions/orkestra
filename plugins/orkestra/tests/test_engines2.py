@@ -1007,6 +1007,7 @@ class TestCursorKitEdges(helpers.Sandbox):
         self.assertEqual(len(list(self.chome.glob("hooks.json.orkestra-backup-*"))), 2)      # one per change
         self.assertEqual(self.CK.uninstall(), [])
 
+    @helpers.posix_only("a virtual environment has another layout on Windows")
     def test_interpreter_is_not_a_virtualenvs(self):
         self.assertTrue(os.path.exists(self.CK._python()))
         code = "import sys; sys.path.insert(0, sys.argv[1]); from orkestra_core import cursorkit as C; print(C._python())"

@@ -271,8 +271,8 @@ optional: with it Orkestra can use symlinks, without it it copies files and writ
 hooks start through `sh hooks/run_hook.sh`, which tries `python3`, `python` and `py -3` and skips the Microsoft Store
 stub, so `sh` (Git Bash) must be on the PATH of the host that runs hooks. The watchdog only notifies there (no
 auto-resume), and there is no desktop toast; use the webhook or the bridge. None of this was run on a real Windows
-machine by the maintainers; CI is configured to run both test suites on `windows-latest`, and Windows stays
-experimental until that job is green.
+machine by the maintainers. CI runs both test suites on `windows-latest`, but skips the tests that are built on POSIX
+facilities, among them the bridge's engine turns, so Windows stays experimental.
 
 ## How a run flows
 

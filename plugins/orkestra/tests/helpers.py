@@ -25,6 +25,42 @@ os.environ["ORKESTRA_LANG"] = "tr"
 os.environ["ORKESTRA_NO_DAEMON"] = "1"
 
 
+WINDOWS = os.name == "nt"
+
+
+def posix_only(reason: str):
+    """Skip on Windows: `reason` names the POSIX facility the test (not the product) is built on."""
+    return unittest.skipIf(WINDOWS, reason)
+
+
+def sh(command: str):
+    """A gate command written for `sh`: as it is on POSIX, through Git Bash's `sh` on Windows (cmd.exe reads neither
+    `;` nor single quotes)."""
+    return ["sh", "-c", command] if WINDOWS else command
+
+
+if WINDOWS:
+    # Fixtures are written and read as UTF-8 with LF on every system, unless a test names an encoding itself; and a fake
+    # tool (a `#!` script made executable) gets the `.cmd` twin that Windows needs to find it on PATH.
+    _read_text, _write_text, _chmod = Path.read_text, Path.write_text, Path.chmod
+
+    def _utf8_read_text(self, encoding=None, *a, **kw):
+        return _read_text(self, encoding or "utf-8", *a, **kw)
+
+    def _utf8_write_text(self, data, encoding=None, *a, **kw):
+        return _write_text(self, data, encoding, *a, **kw) if encoding else self.write_bytes(data.encode("utf-8"))
+
+    def _chmod_with_twin(self, mode, **kw):
+        _chmod(self, mode, **kw)
+        if mode & 0o100 and not self.suffix and self.is_file():
+            first = self.read_bytes()[:200].split(b"\n", 1)[0].decode("utf-8", "replace")
+            if first.startswith("#!"):
+                runner = f'"{sys.executable}"' if "python" in first else "sh"
+                self.with_name(self.name + ".cmd").write_text(f'@{runner} "%~dp0{self.name}" %*\r\n')
+
+    Path.read_text, Path.write_text, Path.chmod = _utf8_read_text, _utf8_write_text, _chmod_with_twin
+
+
 REF_NOMINAL = 0.03      # CPU seconds the reference loop takes on an idle, current machine
 REF_CAP = 6.0           # a real regression here is 10x and more: the allowance never grows enough to hide one
 
@@ -47,7 +83,7 @@ def assert_cpu_under(test, seconds: float, fn, msg: str = ""):
     t = time.process_time()
     result = fn()
     used = time.process_time() - t
-    factor = min(REF_CAP, max(1.0, max(before, _reference_cpu()) / REF_NOMINAL))
+    factor = min(REF_CAP, max(2.0 if WINDOWS else 1.0, max(before, _reference_cpu()) / REF_NOMINAL))
     test.assertLess(used, seconds * factor, f"{msg} (cpu {used:.2f}s, budget {seconds}s x {factor:.1f})")
     return result
 

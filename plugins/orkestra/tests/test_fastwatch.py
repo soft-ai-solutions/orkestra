@@ -443,6 +443,7 @@ class TestWatcher(FW):
         w3.tick(T0 + 4000)                                                 # run closed, binding long idle
         self.assertTrue(w3.should_exit(T0 + 4000 + 1800, idle_exit=1800))
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_never_signals_a_process_it_did_not_start(self):
         self.make_run(rows=[bash(T0)])
         self.bind(now=T0)
@@ -534,6 +535,7 @@ class TestResume(FW):
             w.tick(T0 + 10 + k * 5)
         self.assertLessEqual(len(calls), 3)
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_stop_failure_of_a_headless_run_is_retried_at_10_60_300_seconds_within_the_cap(self):
         self.make_run(mode="headless", rows=[row(T0, "api_error", what="rate_limit")])
         self.bind(now=T0 + 400, age=400)
@@ -557,6 +559,7 @@ class TestResume(FW):
         book = json.loads((self.home / "watchdog.json").read_text())
         self.assertEqual(book["resumes"][f"{self.proj}|001-x"]["count"], 3)
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_an_exhausted_ladder_blocks_the_run_instead_of_leaving_it_running(self):
         # 2026-11: three failed resumes left a run "active" on the dashboard for 4.5 days with nobody driving it
         self.make_run(mode="headless", rows=[row(T0, "api_error", what="rate_limit")])
@@ -587,6 +590,7 @@ class TestResume(FW):
         w2.tick(T0 + 30)
         self.assertEqual(self.spawned, [])                        # a claude with this session exists: second driver
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_report_overdue_resumes_a_headless_run_at_seconds_not_minutes(self):
         self.make_run(mode="headless", rows=[row(T0 - 5, "agent_done", agent="implementer")])
         (self.rdir / "agents.json").write_text(json.dumps(
@@ -600,6 +604,7 @@ class TestResume(FW):
 
 
 class TestSingleton(FW):
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_second_holder_is_refused_and_release_hands_over(self):
         from orkestra_core import fastwatch as F
         a, b = F.Singleton(), F.Singleton()
@@ -637,6 +642,7 @@ class TestSingleton(FW):
             p.wait(timeout=10)
             p.stdout.close()
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_ensure_running_honours_the_switches_and_never_raises(self):
         from orkestra_core import fastwatch as F
         with mock.patch.object(F.subprocess, "Popen") as popen:
@@ -659,6 +665,7 @@ class TestSingleton(FW):
         with mock.patch.object(F.subprocess, "Popen", side_effect=OSError("no fork")):
             self.assertIsNone(F.ensure_running(self.proj))           # never raises
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_ensure_running_is_a_cheap_noop_while_a_watcher_runs(self):
         from orkestra_core import fastwatch as F
         os.environ.pop("ORKESTRA_NO_DAEMON")
@@ -726,6 +733,7 @@ class TestBoundedWatchdog(unittest.TestCase):
 
 
 class TestWatchdogLocks(FW):
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_probes_run_outside_the_book_lock(self):
         self.make_run(mode="headless", rows=[row(time.time() - 2000, "tool", tool="Edit", what="x")],
                       state_ts=time.time() - 2000)

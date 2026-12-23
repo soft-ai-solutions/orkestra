@@ -103,7 +103,7 @@ class Heredocs(Case):
         self.denied("git", [cmd + " && git push"], grants=("commit",))
 
     def test_the_directory_follower_sees_the_cd_after_quoted_text(self):
-        self.assertEqual(shellcwd.after('echo "a <<EOF"\ncd /w/other', "/w/proj"), "/w/other")
+        self.assertEqual(Path(shellcwd.after('echo "a <<EOF"\ncd /w/other', "/w/proj")), Path("/w/other"))
         self.assertEqual(shellcwd.after("bash <<EOF\ncd /w/other\nEOF", "/w/proj"), "/w/proj")
 
     def test_scanning_stays_fast(self):
@@ -225,10 +225,10 @@ class Git(Case):
             (other / ".git").mkdir(parents=True)
             (here / "sub").mkdir()
             kw = {"cwd": str(here), "_git_ctx": facts}
-            self.allowed(["git checkout main", f"cd {here}/sub && git checkout main"], **kw)
-            self.denied("git", [f"cd {other} && git checkout main", f"git -C {other} checkout main"], **kw)
+            self.allowed(["git checkout main", f"cd {here.as_posix()}/sub && git checkout main"], **kw)
+            self.denied("git", [f"cd {other.as_posix()} && git checkout main", f"git -C {other.as_posix()} checkout main"], **kw)
             self.allowed(["git push --force"], grants=("force",), **kw)
-            self.denied("git", [f"git -C {other} push --force"], grants=("force",), **kw)
+            self.denied("git", [f"git -C {other.as_posix()} push --force"], grants=("force",), **kw)
 
     def test_office_hours_follow_the_directory(self):
         with tempfile.TemporaryDirectory() as td:
@@ -238,9 +238,9 @@ class Git(Case):
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 (repo / rel).write_text("", encoding="utf-8")
             kw = {"grants": ("commit", "push"), "_clock": datetime(2026, 12, 23, 10, 0)}        # a Wednesday morning
-            self.denied("git", [f"git -C {repo} push", f"cd {repo} && git commit -m x"], cwd=str(other), **kw)
-            self.denied("git", ["git push", f"(cd {other}; ls); git push"], cwd=str(repo), **kw)
-            self.allowed([f"git -C {other} push"], cwd=str(repo), **kw)
+            self.denied("git", [f"git -C {repo.as_posix()} push", f"cd {repo.as_posix()} && git commit -m x"], cwd=str(other), **kw)
+            self.denied("git", ["git push", f"(cd {other.as_posix()}; ls); git push"], cwd=str(repo), **kw)
+            self.allowed([f"git -C {other.as_posix()} push"], cwd=str(repo), **kw)
 
 
 class Deploy(Case):

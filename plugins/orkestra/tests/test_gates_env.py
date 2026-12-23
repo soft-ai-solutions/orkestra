@@ -28,7 +28,7 @@ class EnvBase(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def gate(self, name, cmd, **kw):
-        return G.run_gate(self.td, dict({"name": name, "cmd": cmd, "kind": "test"}, **kw), self.td / "logs", "t")
+        return G.run_gate(self.td, dict({"name": name, "cmd": cmd if " " not in cmd else helpers.sh(cmd), "kind": "test"}, **kw), self.td / "logs", "t")
 
 
 class TestEnvErrorDetection(EnvBase):

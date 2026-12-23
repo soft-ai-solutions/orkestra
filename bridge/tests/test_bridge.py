@@ -163,6 +163,7 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(all(isinstance(item["available"], bool) for item in engines["engines"]))
         self.assertEqual(self.call("GET", "/engines?project=../etc")[0], 400)
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_0_job_can_be_cancelled_by_id(self):
         code, job = self.call("POST", "/jobs", {"project": "demo3", "request": "öncelik ekle; ben karar verici olayım"})
         self.assertEqual(code, 202, job)
@@ -178,6 +179,7 @@ class BridgeTest(unittest.TestCase):
             code, body = self.call("POST", "/jobs", {"project": bad, "request": "bir şey yap"})
             self.assertEqual(code, 400, (bad, body))
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_3_job_lifecycle(self):
         code, job = self.call("POST", "/jobs", {"project": "demo", "request": "öncelik ekle; ben karar verici olayım", "chat_id": "42"})
         self.assertEqual(code, 202, job)
@@ -217,6 +219,7 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("Başlatılamadı", body["message"])
 
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_5_dash_reply_and_allowlist(self):
         code, body = self.call("POST", "/jobs", {"project": "secret-proj", "request": "bir şey yap"})
         self.assertEqual(code, 400)
@@ -235,6 +238,7 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("devam ediyorum: - T2", j.get("last_message"))
 
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_6_client_cli(self):
         client = HERE.parent / "orkestra_client.py"
         env = dict(os.environ, ORKESTRA_HOME=str(self.home), ORKESTRA_LANG="tr")
@@ -253,6 +257,7 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("demo3", cp.stdout)
         self.assertIsInstance(json.loads(run("runs", "--json").stdout)["runs"], list)
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_7_stalled_job_is_resumed_on_the_same_session(self):
         code, job = self.call("POST", "/jobs", {"project": "demo4", "request": "öncelik ekle; ben karar verici olayım", "chat_id": "81"})
         self.assertEqual(code, 202, job)
@@ -273,6 +278,7 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(j["session_id"], sid_before)          # same session: nothing runs twice in parallel
         self.assertEqual(j.get("auto_resumes"), 1)
 
+    @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_8_auto_resume_is_capped_and_then_asks_the_user(self):
         code, job = self.call("POST", "/jobs", {"project": "demo5", "request": "öncelik ekle; ben karar verici olayım", "chat_id": "82"})
         self.assertEqual(code, 202, job)

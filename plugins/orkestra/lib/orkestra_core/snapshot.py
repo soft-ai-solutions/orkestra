@@ -135,7 +135,7 @@ def _porcelain(project: Path, strict: bool = False) -> Dict[str, str]:
         abs_path = root / rel               # not resolved: a changed symlink is itself, never the file it points to
         if not is_relative_to(abs_path, proj):
             return
-        relp = str(abs_path.relative_to(proj))
+        relp = abs_path.relative_to(proj).as_posix()
         parts = Path(relp).parts
         if status == "??" and result.get(relp, "  ")[0] == "D":
             status = " M"                   # only taken out of the index (`git rm --cached`): the file is not new
@@ -202,7 +202,7 @@ def _scan_manifest(project: Path, cache_path: Optional[Path] = None,
                 continue
             if st.st_size > MAX_BACKUP_BYTES:
                 continue
-            rel = str(p.relative_to(project))
+            rel = p.relative_to(project).as_posix()
             hit = trusted.get(rel)
             if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size and not (rehash and rehash(rel)):
                 h: Optional[str] = hit[2]
@@ -283,7 +283,7 @@ def backup_before_edit(project: Path, run_dir: Path, abs_path: Path) -> None:
     abs_path = abs_path.resolve(strict=False)
     if not is_relative_to(abs_path, project):
         return
-    rel = str(abs_path.relative_to(project))
+    rel = abs_path.relative_to(project).as_posix()
     if rel.startswith(".orkestra"):
         return
     manifest_path = run_dir / "snapshot" / "edits.json"
@@ -311,7 +311,7 @@ def record_touch(project: Path, run_dir: Path, abs_path: Path) -> None:
     abs_path = abs_path.resolve(strict=False)
     if not is_relative_to(abs_path, project):
         return
-    rel = str(abs_path.relative_to(project))
+    rel = abs_path.relative_to(project).as_posix()
     if rel.startswith(".orkestra"):
         return
     p = run_dir / "snapshot" / "touched.json"

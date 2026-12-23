@@ -149,7 +149,7 @@ class TestGateDetect(helpers.Sandbox):
                        "apps/mobile/test/a_test.dart": ""})
         gs = {g["name"]: g for g in G.detect(p)}
         self.assertEqual(gs["test"]["cmd"], "npm run test:web")
-        self.assertEqual(gs["backend:maven-test"]["cmd"], "./mvnw -q test")
+        self.assertEqual(gs["backend:maven-test"]["cmd"], "mvn -q test" if helpers.WINDOWS else "./mvnw -q test")   # no mvnw.cmd here
         self.assertEqual(gs["backend:maven-test"]["cwd"], "backend")
         self.assertEqual(gs["web:test"]["cwd"], "apps/web")
         self.assertIn("mobile:flutter-test", gs)
@@ -232,7 +232,8 @@ class TestWinSubprocessRunner(unittest.TestCase):
         with mock.patch.object(G.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=b"", stderr=b"")) as run:
             G._run_cmd(["python", "-m", "unittest"], cwd=".", env={}, timeout=5)
         self.assertEqual(run.call_args.kwargs.get("shell"), False)
-        self.assertEqual(run.call_args.args[0], ["python", "-m", "unittest"])
+        self.assertEqual(run.call_args.args[0][1:], ["-m", "unittest"])
+        self.assertEqual(Path(run.call_args.args[0][0]).stem, "python")
 
     def test_run_cmd_string_on_nt_goes_through_the_shell(self):
         # Intentional change: this used to pin shell=False + shlex.split(posix=False) on Windows, which could not run
@@ -301,7 +302,7 @@ class TestGateThatCannotStart(unittest.TestCase):
     def test_a_shell_string_for_a_missing_program_stays_127(self):
         with tempfile.TemporaryDirectory() as td:
             res = G.run_gate(Path(td), {"name": "unit", "cmd": "orkestra-no-such-program-xyz"}, Path(td) / "logs", "t")
-        self.assertEqual((res["exit"], res["ok"]), (127, False))
+        self.assertEqual((res["exit"], res["ok"], res["env_error"]), (1 if helpers.WINDOWS else 127, False, True))
 
     def test_runs_helper_mirrors_gates(self):
         from orkestra_core import runs as R

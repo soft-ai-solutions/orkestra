@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: git identity for the test repositories
-        run: git config --global user.email ci@example.com && git config --global user.name ci && git config --global init.defaultBranch main
+        run: git config --global user.email ci@example.com && git config --global user.name ci && git config --global init.defaultBranch main && git config --global core.autocrlf false
       # One process per module: a module that hangs is named, with the line it hangs on, and the others still report.
       - name: plugin tests
         run: python plugins/orkestra/tests/run_modules.py

@@ -46,6 +46,7 @@ class TestHookDeadline(unittest.TestCase):
     def test_deadline_is_not_an_exception(self):
         self.assertFalse(issubclass(D._Deadline, Exception))
 
+    @helpers.posix_only("the CPU limit is a POSIX timer signal; Windows has the wall-clock limit only")
     def test_except_exception_cannot_swallow_the_cpu_deadline(self):
         def busy():
             end = time.monotonic() + 8
@@ -66,12 +67,14 @@ class TestHookDeadline(unittest.TestCase):
             D.run_with_hook_deadline(lambda: time.sleep(5), cpu=3, wall=0.4)
         self.assertEqual(cm.exception.kind, "wall")
 
+    @helpers.posix_only("the CPU limit is a POSIX timer signal; Windows has the wall-clock limit only")
     def test_timers_are_disarmed_after_the_run(self):
         import signal
         D.run_with_hook_deadline(lambda: None, cpu=0.5, wall=0.5)
         self.assertEqual(signal.getitimer(signal.ITIMER_REAL)[0], 0.0)
         time.sleep(0.7)                                  # a stale timer would raise here
 
+    @helpers.posix_only("the CPU limit is a POSIX timer signal; Windows has the wall-clock limit only")
     def test_pre_tool_use_is_refused_with_a_retry_text_at_the_wall_deadline(self):
         slow = {"PreToolUse": lambda ev: time.sleep(5)}
         with mock.patch.dict(D.HANDLERS, slow), mock.patch.object(D, "HOOK_WALL_SECONDS", 0.4):
@@ -88,6 +91,7 @@ class TestHookDeadline(unittest.TestCase):
             out, code = run_main("PostToolUse", {"session_id": "s", "tool_name": "Bash"})
         self.assertEqual((out, code), ("", 0))
 
+    @helpers.posix_only("the CPU limit is a POSIX timer signal; Windows has the wall-clock limit only")
     def test_a_cpu_bound_guard_is_still_refused_as_too_complex(self):
         def spin(ev):
             end = time.monotonic() + 8

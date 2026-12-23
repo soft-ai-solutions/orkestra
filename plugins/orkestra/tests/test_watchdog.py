@@ -34,6 +34,7 @@ def cfg(**wd):
 
 
 class TestResumeDecision(unittest.TestCase):
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_table(self):
         now = 10_000.0
         ok = W.resume_decision(view(), cfg(), {}, now)

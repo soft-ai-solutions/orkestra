@@ -981,7 +981,9 @@ class TestDocumentLookups(Base):
 
     def lookups(self, command, folder):
         base = helpers.PLUGIN / folder
-        names = [os.path.relpath(self.secret, base), os.path.relpath(self.secret, base)[:-3], str(self.secret),
+        # Windows: there is no relative path from one drive to another
+        relative = str(self.secret) if self.secret.drive != base.drive else os.path.relpath(self.secret, base)
+        names = [relative, relative[:-3], str(self.secret),
                  str(self.secret)[:-3], "../" * 12 + str(self.secret).lstrip("/\\"), "..", ".", "/", "memory/../../../../x"]
         for name in names:
             cp = self.run_cli(command, name, ORKESTRA_LANG="en")
