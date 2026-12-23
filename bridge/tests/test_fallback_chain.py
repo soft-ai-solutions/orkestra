@@ -140,7 +140,7 @@ class TestBridgeFailover(TurnBase):
         self.assertNotEqual(done["session_id"], old_sid)
         self.assertEqual(done["failovers"][0]["from"], "first")
         self.assertTrue(FB.limited_until(self.home, profile))
-        self.assertTrue(any("second" in str(n.get("last_message")) for n in self.notified))
+        self.assertTrue(wait_for(lambda: any("second" in str(n.get("last_message")) for n in self.notified)))
 
     @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")
     def test_every_profile_limited_hands_the_job_back_without_auto_resume(self):
@@ -216,7 +216,7 @@ class TestBridgeFailover(TurnBase):
         done = wait_for(lambda: (B.load_job(job["id"]) or {}).get("status") in ("done", "error")
                         and B.load_job(job["id"]), timeout=20)
         self.assertNotIn("limit_wait", done)
-        self.assertTrue(any("only" in str(n.get("last_message")) for n in self.notified))
+        self.assertTrue(wait_for(lambda: any("only" in str(n.get("last_message")) for n in self.notified)))
 
 
 if __name__ == "__main__":

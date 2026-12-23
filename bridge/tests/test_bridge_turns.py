@@ -163,6 +163,7 @@ class TestTurnBudget(TurnBase):
         self.assertIn(t("watchdog.turn_timeout", seconds=1), fresh["last_message"])
         self.assertNotIn("driver", fresh)
         self.assertFalse(alive(pid))
+        wait_for(lambda: self.notified)                                 # the message goes out just after the save
         self.assertEqual(len(self.notified), 1)
 
     @unittest.skipIf(os.name == "nt", "the fake engine is a #! script driven through a POSIX process group")

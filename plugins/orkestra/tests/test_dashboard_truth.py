@@ -179,7 +179,8 @@ class TestEveryStateAndEvidence(Truth):
                 # Freeze the clock right after writing the run (every file time stays in the past): the texts carry
                 # second-level ages ("5s ago"), and a loaded machine spends more than a second listing the growing
                 # workspace between the two languages.
-                frozen = time.time()
+                # (Windows: time.time() may lag the time of a file written just before by a clock tick, 16 ms.)
+                frozen = time.time() + 0.05
                 for code, parts in (("en", en), ("tr", tr)):
                     with mock.patch("time.time", return_value=frozen):
                         v = self.verdict(code, rid)
