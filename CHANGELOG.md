@@ -8,7 +8,8 @@ Every defect below was reproduced first and has a test that fails without the fi
   body read by a shell is checked. Commands behind wrappers (`time -p`, `env -S`, `npm exec`, `git.exe`), a `cd` inside
   a subshell, `find -delete` / `-exec`, more ways to read a secret file (`cat .env*`, `git show HEAD:.env`, inline Python
   or Node), more write targets (`curl -o`, `tar -C`, `sed -Ei`) and more publish commands (`wrangler pages deploy`,
-  `cargo publish`, `./deploy.sh`) are now seen. Copilot's and VS Code's own file tools reach the file guards.
+  `cargo publish`, `./deploy.sh`) are now seen. Copilot's and VS Code's own file tools reach the file guards. A command
+  inside more than 64 open `( … )` is refused: a long run of `$((` made the check quadratic, long enough to time out.
 - **Guards, fewer false refusals:** searching for the text `.env` in other files, `--exclude=.env`, `git push --help` and
   similar reads are allowed.
 - **Permission words:** a refusal, a question or a statement grants nothing ("don't open a PR", "commit edilmesin",

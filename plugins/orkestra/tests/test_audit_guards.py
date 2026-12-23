@@ -61,6 +61,15 @@ class HiddenCommands(Case):
                             "git commit -m x -- --dry-run", "git commit --dry-run && git commit -m x"])
 
 
+class DeepParentheses(Case):
+    def test_a_command_inside_too_many_parentheses_is_refused_and_a_normal_subshell_is_not(self):
+        for cmd in ("(" * 70 + "git status" + ")" * 70, "$((" * 5000 + "; git push"):
+            with self.subTest(cmd=cmd[:12]):
+                d = decide(cmd)
+                self.assertTrue(d.denied and d.guard == "complex", d.reason)
+        self.assertFalse(decide("( ( ( git status ) ) )").denied)
+
+
 class Heredocs(Case):
     def test_text_that_looks_like_a_heredoc_does_not_hide_the_next_commands(self):
         self.denied("git", [

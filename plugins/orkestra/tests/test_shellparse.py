@@ -41,6 +41,25 @@ class TestNestingDepth(unittest.TestCase):
                 self.assertNotIn(sp.NESTED_TOO_DEEP, progs(nested("   ", sp.MAX_DEPTH + 1, how)))
         self.assertEqual(sp.segments(""), [])
 
+    def test_parentheses_inside_the_limit_are_followed(self):
+        found = sp.segments("(" * sp.MAX_PARENS + "git push" + ")" * sp.MAX_PARENS + "; git status")
+        self.assertEqual([s.program for s in found], ["git", "git"])
+        self.assertEqual([len(s.scope) for s in found], [sp.MAX_PARENS, 0])
+
+    def test_parentheses_past_the_limit_are_marked_and_the_command_is_kept(self):
+        deep = sp.MAX_PARENS + 3
+        found = sp.segments("(" * deep + "git push" + ")" * deep + "; git status")
+        self.assertEqual([s.program for s in found], ["git", "git", sp.NESTED_TOO_DEEP])
+        self.assertEqual([len(s.scope) for s in found[:2]], [sp.MAX_PARENS, 0])     # every `)` still closes its own `(`
+
+    def test_a_run_of_parentheses_does_not_copy_its_depth_into_every_command(self):
+        """Each command kept the list of all open `(`: 15 000 of `$((` took seconds and a gigabyte, quadratic."""
+        for unit in ("$((", "( a; ", "$ ("):
+            with self.subTest(unit=unit):
+                found = sp.segments(unit * 3000)
+                self.assertIn(sp.NESTED_TOO_DEEP, [s.program for s in found])
+                self.assertLessEqual(max(len(s.scope) for s in found), sp.MAX_PARENS)
+
 
 class TestSegments(unittest.TestCase):
     def test_chains(self):

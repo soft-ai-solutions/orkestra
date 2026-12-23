@@ -21,7 +21,8 @@ CLOSING_KEYWORDS = {"fi", "done", "esac"}
 REDIRECT_OPS = {">", ">>", ">|", "&>", "&>>", "<", "<<", "<<<", "<>", ">&", "<&"}
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
 MAX_DEPTH = 4
-# Program name of the one segment returned for a command nested deeper than MAX_DEPTH (bash -c / eval / $(...)): it
+MAX_PARENS = 64      # open `( … )` around one command; each command keeps the list of them, so a run of `(` must not grow it
+# Program name of the segment that marks a command nested deeper than MAX_DEPTH (bash -c / eval / $(...)) or MAX_PARENS: it
 # cannot be analysed, so the guards must refuse it. Returning nothing would read as "nothing to check" and allow it.
 NESTED_TOO_DEEP = "<orkestra-shell-nested-too-deep>"
 # Opt-in (config: guards.test_syntax, default off): understand `[[ a > b ]]`, `(( n > 100 ))` and `$(( 5 > 3 ))` as
@@ -817,6 +818,7 @@ def segments(cmd: str, _depth: int = 0, _plain_sh: Optional[bool] = None) -> Lis
 
     current: List[str] = []
     last_sep = ""
+    unfollowed, too_deep = 0, False     # `(` past MAX_PARENS that are open now; whether there was one at all
 
     def flush() -> None:
         if not current:
@@ -853,10 +855,17 @@ def segments(cmd: str, _depth: int = 0, _plain_sh: Optional[bool] = None) -> Lis
             flush()
             last_sep = tok
             if tok == "(":
-                scopes += 1
-                scope.append(scopes)
-            elif tok == ")" and scope:
-                scope.pop()
+                if len(scope) < MAX_PARENS:
+                    scopes += 1
+                    scope.append(scopes)
+                else:
+                    unfollowed += 1
+                    too_deep = True
+            elif tok == ")":
+                if unfollowed:
+                    unfollowed -= 1
+                elif scope:
+                    scope.pop()
         else:
             current.append(tok)
     flush()
@@ -864,6 +873,8 @@ def segments(cmd: str, _depth: int = 0, _plain_sh: Optional[bool] = None) -> Lis
         for words in find_commands(seg.args):
             scope = list(seg.scope)
             result.extend(simple(words, [], " ".join(words)))
+    if too_deep:
+        result.append(Segment(program=NESTED_TOO_DEEP, raw=cmd[:200]))
     return result
 
 

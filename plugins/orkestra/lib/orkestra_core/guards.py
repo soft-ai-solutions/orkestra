@@ -2341,8 +2341,8 @@ def pre_tool_decision(event: Dict[str, Any], cfg: Dict[str, Any], binding: Optio
                                    f"redirect targets or {MAX_SEGMENTS} commands). Split it, or put it in a script file "
                                    f"under the project and run that.")
         if any(seg.program == sp.NESTED_TOO_DEEP for seg in segs):
-            return deny("complex", f"This command nests shells, `eval` or `$(...)` more than {sp.MAX_DEPTH} levels deep, "
-                                   f"which cannot be checked. Run the inner command directly, or put it in a script "
+            return deny("complex", f"This command nests shells, `eval` or `$(...)` more than {sp.MAX_DEPTH} levels deep "
+                                   f"(or `( … )` more than {sp.MAX_PARENS}), which cannot be checked. Run the inner command directly, or put it in a script "
                                    f"file under the project and run that.")
     if guards.get("secrets", True):
         d = secrets_guard(event, cfg, segs)
