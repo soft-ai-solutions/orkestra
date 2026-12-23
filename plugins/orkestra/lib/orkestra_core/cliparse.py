@@ -78,8 +78,9 @@ def split_remainder(a: argparse.Namespace, tokens: List[str]) -> List[str]:
             a.why = tokens[i + 1]
             i += 2
             continue
-        if tok.startswith("--project="):
-            a.project = tok.split("=", 1)[1]
+        if tok.startswith(("--project=", "--run=", "--why=")):
+            name, value = tok[2:].split("=", 1)
+            setattr(a, name, value)
             i += 1
             continue
         out.append(tok)

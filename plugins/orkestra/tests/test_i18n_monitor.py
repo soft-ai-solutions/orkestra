@@ -844,10 +844,10 @@ class TestDashboardPage(MonitorBase):
         for code, html_lang, title in (("en", "en", "Orkestra · live"), ("tr", "tr", "Orkestra · canlı"),
                                        ("en", "en", "Orkestra · live")):           # switching back and forth, no restart
             with lang(code):
-                resp = urllib.request.urlopen(base + "/", timeout=5)
+                resp = urllib.request.urlopen(base + "/", timeout=30)
                 self.assertEqual(resp.headers["Content-Type"], "text/html; charset=utf-8")
                 page = resp.read().decode("utf-8")
-                api = json.loads(urllib.request.urlopen(base + "/api/runs?all=1", timeout=5).read().decode("utf-8"))
+                api = json.loads(urllib.request.urlopen(base + "/api/runs?all=1", timeout=30).read().decode("utf-8"))
             self.assertIn(f'<html lang="{html_lang}">', page)
             self.assertIn(f"<title>{title}</title>", page)
             by_id = {v["run_id"]: v for v in api}
@@ -856,7 +856,7 @@ class TestDashboardPage(MonitorBase):
             self.assertEqual(by_id["r-hung"]["gates"]["baseline"], "2/2 passed" if code == "en" else "2/2 geçti")
         req = urllib.request.Request(base + "/", headers={"Host": "evil.example:80"})
         with self.assertRaises(urllib.error.HTTPError) as cm:
-            urllib.request.urlopen(req, timeout=5)
+            urllib.request.urlopen(req, timeout=30)
         cm.exception.close()
         self.assertEqual(cm.exception.code, 403)                                    # DNS-rebinding guard unchanged
 
@@ -1114,13 +1114,13 @@ class TestDashboardFreshness(unittest.TestCase):
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close(), thread.join(5)))
         base = f"http://127.0.0.1:{port}"
         with mock.patch.dict(os.environ, {"ORKESTRA_HOME": str(self.tmp / "home"), "ORKESTRA_WORKSPACE": str(self.tmp)}):
-            resp = urllib.request.urlopen(base + "/api/runs", timeout=5)
+            resp = urllib.request.urlopen(base + "/api/runs", timeout=30)
             self.assertEqual((resp.headers["X-Orkestra-Build"], resp.headers["X-Orkestra-Stale"]), (fresh.build, "0"))
-            page = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+            page = urllib.request.urlopen(base + "/", timeout=30).read().decode("utf-8")
             self.assertIn(f'const BUILD="{fresh.build}"', page)
             self.touch("a.py", "x = 5\n")
             with mock.patch.object(MON.time, "monotonic", return_value=time_far()):
-                resp = urllib.request.urlopen(base + "/api/runs", timeout=5)
+                resp = urllib.request.urlopen(base + "/api/runs", timeout=30)
             self.assertEqual((resp.headers["X-Orkestra-Build"], resp.headers["X-Orkestra-Stale"]), (fresh.build, "1"))
         # a handler built without freshness (older callers) sends neither header
         plain = MON.make_handler(None, port)

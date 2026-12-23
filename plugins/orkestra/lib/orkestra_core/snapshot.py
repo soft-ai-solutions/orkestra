@@ -8,8 +8,8 @@ Model:
   * Before the first Edit/Write of a path during a run, the PreToolUse hook backs up
     the original (or records that it did not exist).
   * "Changed by this run" = paths whose content differs from the baseline.
-  * Rollback restores from backups, or from `git show HEAD:<path>` (read-only git),
-    and deletes files the run created. It never runs a mutating git command.
+  * Rollback restores from backups, or from `git show <commit the run started at>:<path>`
+    (read-only git), and deletes files the run created. It never runs a mutating git command.
 """
 from __future__ import annotations
 
@@ -72,12 +72,13 @@ def git_toplevel(project: Path) -> Optional[Path]:
     return Path(out.strip()) if rc == 0 and out.strip() else None
 
 
-def git_blobs(project: Path, rels: Iterable[str]) -> Dict[str, Optional[bytes]]:
-    """HEAD content of project-relative paths from ONE `git cat-file --batch` (None: not in HEAD, not a file, outside
-    the repository, or git unavailable). Names `--batch` cannot carry (a newline) are asked for one by one."""
+def git_blobs(project: Path, rels: Iterable[str], ref: Optional[str] = "HEAD") -> Dict[str, Optional[bytes]]:
+    """Content at commit `ref` of project-relative paths from ONE `git cat-file --batch` (None: not in that commit, not
+    a file, outside the repository, or git unavailable). Names `--batch` cannot carry (a newline) are asked for one by
+    one. `ref` None = a repository that had no commit yet: nothing is known."""
     wanted = list(dict.fromkeys(rels))
     out: Dict[str, Optional[bytes]] = {rel: None for rel in wanted}
-    if not wanted:
+    if not wanted or not ref:
         return out
     top = git_toplevel(project)
     if top is None:
@@ -86,14 +87,15 @@ def git_blobs(project: Path, rels: Iterable[str]) -> Dict[str, Optional[bytes]]:
     names: Dict[str, str] = {}
     for rel in wanted:
         try:
-            names[rel] = (proj / rel).resolve(strict=False).relative_to(root).as_posix()
+            # not resolved: the name of a symlink is asked for, not the file it points to
+            names[rel] = Path(os.path.normpath(str(proj / rel))).relative_to(root).as_posix()
         except ValueError:
             continue                                        # outside the repository: unknown
     batch = [rel for rel, name in names.items() if "\n" not in name]
     single = [rel for rel, name in names.items() if "\n" in name]
     if batch:
         rc, data = _git(project, "cat-file", "--batch", binary=True, timeout=GIT_TIMEOUT,
-                        stdin=b"".join(f"HEAD:{names[rel]}\n".encode("utf-8") for rel in batch))
+                        stdin=b"".join(f"{ref}:{names[rel]}\n".encode("utf-8") for rel in batch))
         pos = 0
         for i, rel in enumerate(batch):
             end = data.find(b"\n", pos) if rc == 0 else -1
@@ -109,19 +111,38 @@ def git_blobs(project: Path, rels: Iterable[str]) -> Dict[str, Optional[bytes]]:
                 out[rel] = data[pos:pos + size]
             pos += size + 1                                 # the object, then its trailing newline
     for rel in single:
-        rc, blob = _git(project, "show", f"HEAD:{names[rel]}", binary=True)
+        rc, blob = _git(project, "show", f"{ref}:{names[rel]}", binary=True)
         out[rel] = blob if rc == 0 else None
     return out
 
 
-def _porcelain(project: Path) -> Dict[str, str]:
-    """path (relative to project) -> 2-char status. Uses -z for robust parsing."""
+def _porcelain(project: Path, strict: bool = False) -> Dict[str, str]:
+    """path (relative to project) -> 2-char status. Uses -z for robust parsing. A rename or copy is reported as its
+    parts (new path `A `, old path `D `). When git gives no answer (timeout, broken index) the result is empty, which
+    reads as "nothing changed": `strict` raises OSError instead, for callers that decide or record something by it."""
     rc, out = _git(project, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", binary=True)
     if rc != 0:
-        return {}
-    top = git_toplevel(project) or project
+        if not strict:
+            return {}
+        raise OSError(f"`git status` failed or took longer than {GIT_TIMEOUT} s in {project} (exit {rc}): "
+                      f"run it there, fix what it reports and try again")
+    root = (git_toplevel(project) or project).resolve(strict=False)
+    proj = project.resolve(strict=False)
     entries = out.decode("utf-8", "replace").split("\0")
     result: Dict[str, str] = {}
+
+    def add(rel: str, status: str) -> None:
+        abs_path = root / rel               # not resolved: a changed symlink is itself, never the file it points to
+        if not is_relative_to(abs_path, proj):
+            return
+        relp = str(abs_path.relative_to(proj))
+        parts = Path(relp).parts
+        if status == "??" and result.get(relp, "  ")[0] == "D":
+            status = " M"                   # only taken out of the index (`git rm --cached`): the file is not new
+        noisy = status == "??" and any(part in NOISE_DIRS for part in parts)
+        if parts and parts[0] != ".orkestra" and not noisy:
+            result[relp] = status
+
     i = 0
     while i < len(entries):
         e = entries[i]
@@ -129,14 +150,12 @@ def _porcelain(project: Path) -> Dict[str, str]:
             i += 1
             continue
         status, rel = e[:2], e[3:]
-        if status[0] in "RC":  # rename/copy: next entry is the source path
+        if "R" in status or "C" in status:  # rename/copy (staged, or in the worktree): next entry is the source path
             i += 1
-        abs_path = (top / rel).resolve(strict=False)
-        if is_relative_to(abs_path, project.resolve(strict=False)):
-            relp = str(abs_path.relative_to(project.resolve(strict=False)))
-            noisy = status.strip() == "??" and any(part in NOISE_DIRS for part in Path(relp).parts)
-            if not relp.startswith(".orkestra/") and relp != ".orkestra" and not noisy:
-                result[relp] = status
+            if "R" in status and i < len(entries) and entries[i]:
+                add(entries[i], "D ")
+            status = "A "
+        add(rel, status)
         i += 1
     return result
 
@@ -209,6 +228,13 @@ def _scan_manifest(project: Path, cache_path: Optional[Path] = None,
     return manifest
 
 
+def _fingerprint(p: Path) -> Optional[str]:
+    """What a git path holds: the content hash of a file, `link:<target>` of a symlink, None when it is not there."""
+    if p.is_symlink():
+        return "link:" + os.readlink(str(p))
+    return sha256_file(p) if p.is_file() else None
+
+
 def take_baseline(project: Path, run_dir: Path) -> Dict[str, Any]:
     project = project.resolve(strict=False)
     snap = run_dir / "snapshot"
@@ -221,10 +247,12 @@ def take_baseline(project: Path, run_dir: Path) -> Dict[str, Any]:
         info["head"] = head.strip() if rc == 0 else None
         total_bytes = 0
         backups = 0
-        for rel, status in _porcelain(project).items():
+        for rel, status in _porcelain(project, strict=True).items():
             p = project / rel
             entry: Dict[str, Any] = {"status": status}
-            if p.is_file():
+            if p.is_symlink():
+                entry["sha256"] = _fingerprint(p)       # the target is the content: nothing to back up
+            elif p.is_file():
                 entry["sha256"] = sha256_file(p)
                 size = p.stat().st_size
                 if size <= MAX_BACKUP_BYTES and backups < MAX_BACKUP_FILES and total_bytes + size <= MAX_BACKUP_TOTAL_BYTES:
@@ -296,8 +324,8 @@ def record_touch(project: Path, run_dir: Path, abs_path: Path) -> None:
             write_json_atomic(p, data)
 
 
-def changed_files(project: Path, run_dir: Path) -> List[Dict[str, Any]]:
-    """List of {path, change: modified|created|deleted} attributable to this run."""
+def changed_files(project: Path, run_dir: Path, strict: bool = False) -> List[Dict[str, Any]]:
+    """List of {path, change: modified|created|deleted} attributable to this run. `strict`: see _porcelain."""
     project = project.resolve(strict=False)
     base = load_baseline(run_dir)
     edits = read_json(run_dir / "snapshot" / "edits.json", default={}) or {}
@@ -309,15 +337,17 @@ def changed_files(project: Path, run_dir: Path) -> List[Dict[str, Any]]:
         return sha256_file(p) if p.is_file() else None
 
     if base.get("git"):
-        now = _porcelain(project)
+        now = _porcelain(project, strict)
         base_files: Dict[str, Any] = base.get("files", {})
         candidates = set(now) | set(base_files) | set(edits) | set(touched)
         for rel in sorted(candidates):
             if rel.startswith(".orkestra"):
                 continue
-            h_now = cur_hash(rel)
+            h_now = _fingerprint(project / rel)
             if rel in base_files:
                 h_base = base_files[rel].get("sha256")
+                if h_base and not h_base.startswith("link:"):
+                    h_now = cur_hash(rel)           # recorded by content (an older version: links too)
                 if h_now != h_base:
                     out.append({"path": rel, "change": _kind(h_base, h_now)})
             elif rel in now:
@@ -360,6 +390,37 @@ def _kind(h_base: Optional[str], h_now: Optional[str]) -> str:
     return "modified"
 
 
+def _git_mode(project: Path, ref: Optional[str], rel: str) -> Optional[str]:
+    """File mode of `rel` in commit `ref` ("100644", "100755", "120000" ...), "" when the commit does not have it, None
+    when git gives no answer."""
+    if not ref:
+        return ""
+    rc, out = _git(project, "ls-tree", "-z", ref, "--", Path(rel).as_posix(), binary=True)
+    return out.split(b" ", 1)[0].decode("ascii", "replace") if rc == 0 else None
+
+
+def _restore_from_git(project: Path, ref: str, rel: str, mode: str) -> bool:
+    data = git_blobs(project, [rel], ref).get(rel)
+    if data is None:
+        return False
+    target = project / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        target.unlink()                                 # writing would go through the link into another file
+    if mode == "120000":
+        if target.is_file():
+            target.unlink()
+        try:
+            os.symlink(os.fsdecode(data), str(target))
+            return True
+        except OSError:
+            pass                                        # no symlinks here: the plain file git itself would write
+    target.write_bytes(data)
+    if mode == "100755":
+        target.chmod(target.stat().st_mode | 0o111)
+    return True
+
+
 def rollback(project: Path, run_dir: Path, dry_run: bool = True, include_all: bool = False) -> List[Dict[str, str]]:
     """Revert files to their pre-run state.
 
@@ -374,13 +435,16 @@ def rollback(project: Path, run_dir: Path, dry_run: bool = True, include_all: bo
     touched = set(read_json(run_dir / "snapshot" / "touched.json", default=[]) or [])
     safety = run_dir / f"rollback-{int(time.time())}"
     actions: List[Dict[str, str]] = []
-    for item in changed_files(project, run_dir):
+    ref = base.get("head")                              # not HEAD: a commit made during the run holds the run's changes
+    for item in changed_files(project, run_dir, strict=True):
         rel = item["path"]
         target = project / rel
         scope = "run" if (rel in edits or rel in touched) else "extra"
         bfile = (base.get("files") or {}).get(rel)
         action: Dict[str, str] = {"path": rel, "scope": scope}
         src: Optional[Path] = None
+        link = ""
+        mode: Optional[str] = ""
         if rel in edits and edits[rel].get("backup"):
             src = run_dir / "snapshot" / "edits" / rel
             action["how"] = "restore pre-edit copy"
@@ -392,11 +456,16 @@ def rollback(project: Path, run_dir: Path, dry_run: bool = True, include_all: bo
                 action["how"] = "restore baseline copy (your uncommitted version)"
             elif bfile.get("sha256") is None:
                 action["how"] = "delete (did not exist at baseline)"
+            elif str(bfile["sha256"]).startswith("link:"):
+                link = str(bfile["sha256"])[5:]
+                action["how"] = "restore the symlink of the baseline"
             else:
                 action["how"] = "UNRESTORABLE (no backup — file was too large)"
         elif base.get("git"):
-            action["how"] = "delete (did not exist at baseline)" if item["change"] == "created" \
-                else "restore from HEAD (git show, read-only)"
+            # no start commit on record and yet not a new file: unknown, which must never end in a deletion
+            mode = _git_mode(project, ref, rel) if ref or item["change"] == "created" else None
+            action["how"] = "UNRESTORABLE (git gave no answer)" if mode is None else (
+                "restore from HEAD (git show, read-only)" if mode else "delete (did not exist at baseline)")
         else:
             action["how"] = "delete (did not exist at baseline)" if item["change"] == "created" \
                 else "UNRESTORABLE (non-git, no backup)"
@@ -405,24 +474,25 @@ def rollback(project: Path, run_dir: Path, dry_run: bool = True, include_all: bo
             if scope == "extra" and not include_all and not dry_run:
                 action["how"] += " — SKIPPED (not touched by orkestra; use --all)"
             continue
-        if target.is_file():
+        if target.is_file() or target.is_symlink():
             keep = safety / rel
             keep.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(target, keep)
+            shutil.copy2(target, keep, follow_symlinks=False)
             action["saved"] = str(keep)
         if src is not None:
             target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_symlink():
+                target.unlink()                         # the run put a link here: do not write through it
             shutil.copy2(src, target)
+        elif link:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_file() or target.is_symlink():
+                target.unlink()
+            os.symlink(link, str(target))
         elif action["how"].startswith("delete"):
             if target.is_file() or target.is_symlink():
                 target.unlink()
         elif action["how"].startswith("restore from HEAD"):
-            top = git_toplevel(project) or project
-            rel_top = str((project / rel).resolve(strict=False).relative_to(top.resolve(strict=False)))
-            rc, data = _git(project, "show", f"HEAD:{rel_top}", binary=True)
-            if rc == 0:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-            else:
+            if not _restore_from_git(project, str(ref), rel, str(mode)):
                 action["how"] += " — FAILED"
     return actions

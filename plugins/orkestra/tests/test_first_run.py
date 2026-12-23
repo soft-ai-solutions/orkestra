@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import plistlib
 import re
 import shlex
 import shutil
@@ -80,7 +81,7 @@ def interpreters():
             continue
         try:
             cp = subprocess.run([path, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
-                                capture_output=True, text=True, timeout=30)
+                                capture_output=True, text=True, encoding="utf-8", timeout=30)
         except (OSError, subprocess.SubprocessError):
             continue
         version = cp.stdout.strip()
@@ -181,7 +182,7 @@ class FreshMachine(helpers.Sandbox):
 
     # ------------------------------------------------------------------ fixtures
     def git_in(self, project: Path, *args: str) -> str:
-        cp = subprocess.run(["git", "-C", str(project), *args], env=self.env(), capture_output=True, text=True)
+        cp = subprocess.run(["git", "-C", str(project), *args], env=self.env(), capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(cp.returncode, 0, "git %s: %s" % (args, cp.stderr))
         return cp.stdout
 
@@ -841,7 +842,8 @@ class TestInvocationShapes(FreshMachine):
 
     def test_a_very_long_request_and_title(self):
         project = self.project("shop")
-        text = "word " * 60000                                               # 300 kB
+        # as long as one argument may be: 128 KiB on Linux, 32767 characters for the whole command line on Windows
+        text = "word " * (5000 if os.name == "nt" else 25000 if sys.platform.startswith("linux") else 60000)
         res = self.orc("start", "--title=" + "L" * 3000, "--request=" + text, cwd=project, expect=0)
         rid = re.search(r"run=(\S+)", res.out).group(1)
         self.assertLessEqual(len(rid), 60, "the run id stays a usable folder name")
@@ -984,7 +986,7 @@ class TestEveryPythonThisMachineHas(FreshMachine):
                   "    except (SyntaxError, Warning) as exc:\n        bad.append('%s: %s' % (name, exc))\nprint('\\n'.join(bad))\n")
         for version, path in interpreters():
             with self.subTest(python=version):
-                cp = subprocess.run([path, "-c", script] + files, capture_output=True, text=True, timeout=300)
+                cp = subprocess.run([path, "-c", script] + files, capture_output=True, text=True, encoding="utf-8", timeout=300)
                 self.assertEqual((cp.returncode, cp.stdout.strip()), (0, ""), cp.stderr)
 
 
@@ -1033,10 +1035,26 @@ class TestAgentToolingOnABareMachine(FreshMachine):
                                                  "ORKESTRA_LANG": lang}), \
                     mock.patch("sys.stdout", new_callable=io.StringIO) as out:
                 self.assertEqual(CLI.cmd_watchdog(args), 0)
-                self.assertIn(f"<key>LANG</key><string>{locale}</string>", plist.read_text(encoding="utf-8"))
-                self.assertIn("<key>PATH</key>", plist.read_text(encoding="utf-8"))
+                env = plistlib.loads(plist.read_bytes())["EnvironmentVariables"]
+                self.assertEqual(env["LANG"], locale)
+                self.assertTrue(env["PATH"])
                 self.assertIn(wrote, out.getvalue())
                 self.assertIn("launchctl load -w", out.getvalue())
+
+    @unittest.skipIf(os.name == "nt", "the LaunchAgent path is a macOS path")
+    def test_the_watchdog_agent_is_valid_xml_whatever_the_paths_hold(self):
+        import argparse
+        from orkestra_core import cli as CLI
+        args = argparse.Namespace(launchd=True, json=False, dry_run=False, quiet=False)
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch("sys.stdout", new_callable=io.StringIO), \
+                mock.patch.dict(os.environ, {"HOME": str(self.userhome), "USERPROFILE": str(self.userhome),
+                                             "PATH": "/opt/R&D <tools>/bin:/usr/bin"}):
+            self.assertEqual(CLI.cmd_watchdog(args), 0)
+        plist = self.userhome / "Library" / "LaunchAgents" / "com.orkestra.watchdog.plist"
+        data = plistlib.loads(plist.read_bytes())
+        self.assertEqual(data["EnvironmentVariables"]["PATH"], "/opt/R&D <tools>/bin:/usr/bin")
+        self.assertEqual(data["ProgramArguments"][-2:], ["watchdog", "--quiet"])
+        self.assertEqual(data["StartInterval"], 60)
 
 
 if __name__ == "__main__":

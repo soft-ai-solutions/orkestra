@@ -102,7 +102,7 @@ class TestInstallShLanguage(unittest.TestCase):
 
     def test_the_script_parses_in_every_bash(self):
         for bash in BASH:
-            cp = subprocess.run([bash, "-n", str(INSTALL_SH)], capture_output=True, text=True)
+            cp = subprocess.run([bash, "-n", str(INSTALL_SH)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual((cp.returncode, cp.stderr), (0, ""), bash)
 
 

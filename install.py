@@ -6,7 +6,7 @@
                                            skipped by default, --skip-tests is accepted and does nothing)
     python install.py --dry-run            print the plan, change nothing
     python install.py --uninstall          remove what this installer set up (plugin registration, Cursor and Copilot
-                                           hooks, PATH shim); ~/.orkestra (settings, runs, bridge token) is kept
+                                           hooks, Pi skills and extension, PATH shim); ~/.orkestra (settings, runs, bridge token) is kept
     python install.py --uninstall --purge  ...and delete ~/.orkestra too (asks first, unless --yes)
 
 Safe to run again: every step is idempotent. Messages follow ORKESTRA_LANG, then the OS locale (English or Turkish).
@@ -306,7 +306,7 @@ def _capture(argv):
     """Output of a short read-only command ('' when it cannot run)."""
     try:
         cp = subprocess.run([str(a) for a in argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, timeout=120, universal_newlines=True, errors="replace")
+                            stdin=subprocess.DEVNULL, timeout=120, universal_newlines=True, encoding="utf-8", errors="replace")
         return cp.stdout or ""
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -551,8 +551,8 @@ def uninstall(args):
     anything = False
     failed = False
     anything = _remove_claude(dry) or anything
-    cur, cop, _ = _kits()
-    for name, kit in (("Cursor", cur), ("Copilot", cop)):
+    cur, cop, pik = _kits()
+    for name, kit in (("Cursor", cur), ("Copilot", cop), ("Pi", pik)):
         if kit is None:
             continue
         try:

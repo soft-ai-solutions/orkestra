@@ -220,7 +220,7 @@ durumunda taşır ve yarım kalan run'ı başlatan motor sürdürür.
 | --- | --- | --- | --- | --- |
 | Sohbette | `/orkestra:run <istek>` | `/orkestra-run <istek>` | `/orkestra:run <istek>` | `/skill:orkestra-run <istek>` |
 | Terminalden | `orkestra run -p <proje> "<istek>"` | `orkestra run --engine cursor -p <proje> "<istek>"` | `orkestra run --engine copilot -p <proje> "<istek>"` | `orkestra run --engine pi -p <proje> "<istek>"` |
-| Telegram'dan | `/yap <proje> <istek>` | `/yap cursor <proje> <istek>` | `/yap copilot: <proje> <istek>` | `/yap pi: <proje> <istek>` |
+| Telegram'dan | `/yap <proje> <istek>` | `/yap cursor: <proje> <istek>` | `/yap copilot: <proje> <istek>` | `/yap pi: <proje> <istek>` |
 | Bridge API | `{"project": …, "request": …}` | `"engine": "cursor"` ekle | `"engine": "copilot"` ekle | `"engine": "pi"` ekle |
 | Durum, devam | `/orkestra:status`, `/orkestra:resume` | `/orkestra-status`, `/orkestra-resume` | `/orkestra:status`, `/orkestra:resume` | `/skill:orkestra-status`, `/skill:orkestra-resume` |
 | Bir run'ın dosya değişikliklerini geri al | `/orkestra:rollback` | `/orkestra-rollback` | `/orkestra:rollback` | `/skill:orkestra-rollback` |
@@ -529,7 +529,7 @@ Genel ayarlar `~/.orkestra/config.json` içindedir (klasör `ORKESTRA_HOME` ile 
 | `guards.<ad>` | `true` | Dokuz guard'dan birini kapatır. `guards.test_syntax` isteğe bağlıdır ve kapalıdır. |
 | `engine.default` | `claude` | Açık seçim yapılmadan başlayan run'ların motoru (`claude`, `cursor`, `copilot`). |
 | `engine.copilot.model` / `.reasoning_effort` / `.context` / `.allow_all` | `gpt-6-luna` / `max` / `long_context` / `true` | Her run için Copilot CLI varsayılanları (model serbest metin ya da `auto`; efor `none`..`max`; context `default` ya da `long_context`). |
-| `watchdog.auto_resume` | `headless` | `off`, `headless` ya da `all`; `max_auto_resumes` 3'tür. |
+| `watchdog.auto_resume` | `headless` | `off`, `headless` ya da `all`; `max_auto_resumes` 3'tür (0: hiçbir zaman). |
 | `tempo.task_review_required` | `true` | M ve L run'larda `task done` o turun PASS review'unu ister. |
 | `tempo.max_dispatches` | `3` | Aynı ajan aynı görev için yeni kanıt olmadan bu kadar başlatılırsa `orkestra next` `escalate` cevabı verir. |
 | `watchdog.autostart` | `true` | SessionStart hızlı izleyiciyi başlatabilir; `daemon_idle_minutes` (30) açık run yokken ne kadar kalacağıdır. |

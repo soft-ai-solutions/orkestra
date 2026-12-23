@@ -272,6 +272,23 @@ def _field_label(key: str) -> str:
     return _lang_pair(*P.TASK_FIELDS[key])
 
 
+def _dependency_cycle(tasks: List[Task]) -> List[str]:
+    """One dependency cycle as task ids (first and last are the same), [] when the tasks can be put in an order."""
+    left = {t.id: t.depends for t in tasks}
+    while True:
+        ready = [tid for tid, deps in left.items() if not any(d in left for d in deps)]
+        if not ready:
+            break
+        for tid in ready:
+            del left[tid]
+    path: List[str] = []
+    tid = min(left) if left else ""
+    while tid and tid not in path:
+        path.append(tid)
+        tid = next(d for d in left[tid] if d in left)
+    return path[path.index(tid):] + [tid] if tid else []
+
+
 def check_plan(spec_text: str, plan_text: str, project: Optional[Path] = None, *,
                work_kind: Optional[str] = None, run_id: Optional[str] = None,
                repro_first: bool = True) -> List[str]:
@@ -293,6 +310,9 @@ def check_plan(spec_text: str, plan_text: str, project: Optional[Path] = None, *
     tasks = parse_tasks(plan_text)
     if not tasks:
         problems.append("plan.md has no tasks (expected headings like `### T001 — Title`)")
+    cycle = _dependency_cycle(tasks)
+    if cycle:
+        problems.append(f"dependency cycle: {' → '.join(cycle)} (none of these tasks could ever start)")
     ids = [t.id for t in tasks]
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:

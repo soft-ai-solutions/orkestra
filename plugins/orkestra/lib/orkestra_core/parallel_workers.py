@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 from . import engines as EN
 from . import paths
 from . import tempo as T
+from . import util
 from .runs import task_start
 from .state import ledger, load_state
 from .util import file_lock, read_json, write_json_atomic
@@ -27,6 +28,8 @@ MAX_WORKERS = 3
 def _alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if util._IS_WINDOWS:
+        return True                 # os.kill(pid, 0) ends the process there; "alive" never starts a second worker
     try:
         os.kill(pid, 0)
     except OSError:

@@ -10,6 +10,7 @@ from orkestra_core import monitor as MON
 from orkestra_core import runs
 from orkestra_core import state as ST
 from orkestra_core import tempo as T
+from dash_support import HAVE_NODE
 from test_dashboard_ux import EXPAND, PageCase, ev, view
 from test_i18n_monitor import lang
 
@@ -93,6 +94,7 @@ class TestWatchClock(unittest.TestCase):
         self.assertIn("Total 1h 56m", text)
 
 
+@unittest.skipUnless(HAVE_NODE, "node is not installed: the page script is checked where it is")
 class TestDashboardClock(PageCase):
     def line(self, v, steps=()):
         out = self.run_page([v], list(steps) + [

@@ -17,7 +17,7 @@ import os
 import re
 from typing import Dict, List, Optional, Set, Tuple
 
-from . import guards, i18n, shellparse
+from . import guards, i18n, paths, shellparse
 from .shellparse import Segment, git_call, positional, short_flags
 
 LEVELS = ("high", "medium")
@@ -315,10 +315,16 @@ _BARE_ENV = re.compile(r"(?:^|[;&|(])\s*(?:sudo\s+)?env\s*(?:$|[;&|)>])")
 _PIPE_SHELL = re.compile(r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:\S*/)?(?:sh|bash|zsh|dash|ksh)\b")
 _PIPE_INTERP = re.compile(r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:\S*/)?(?:python3?|node|perl|ruby)\b")
 _SUBST_FETCH = re.compile(r"(?:\b(?:bash|sh|zsh|dash|ksh)\s+<\(|\$\(|`)\s*(?:curl|wget)\b")
-# Product hosts this workspace publishes. A HEAD or body check of these is not "run the download".
-_OWN_SITE = re.compile(
-    r"(?:^|\.)(?:puzzleo\.lol|namazvakitleri\.co|zaynews\.com|estimationline\.com|retroep\.com|"
-    r"edevrun\.com|kolaytacir\.com|kocabayticaret\.com|firatkocabay\.workers\.dev)$", re.I)
+
+
+@functools.lru_cache(maxsize=1)
+def _own_sites() -> Tuple[str, ...]:
+    """`own_sites` of the global config: hosts the user publishes. A HEAD or body check of these, or of a subdomain, is
+    not "run the download". Read once per process: this only labels rows."""
+    names = paths.global_config().get("own_sites")
+    return tuple(str(n).strip().lower().strip(".") for n in names if str(n).strip(" .")) if isinstance(names, list) else ()
+
+
 _INLINE_EVAL = ("-c", "-e", "--eval")
 _DISK_REDIRECT = re.compile(r"^/dev/(?:r?disk|sd|nvme|hd|vd)")
 
@@ -339,7 +345,7 @@ def _deploy(seg: Segment) -> bool:
         return positional(t)[:1] == ["deploy"] and any(x.startswith("--prod") for x in t)
     for names, subs in ((("firebase",), ("deploy",)), (("fly", "flyctl"), ("deploy",)),
                         (("serverless", "sls"), ("deploy",)), (("cdk",), ("deploy",)), (("eb",), ("deploy",)),
-                        (("eas",), ("build", "submit", "update")), (("helm",), ("install", "upgrade")),
+                        (("eas", "eas-cli"), ("build", "submit", "update")), (("helm",), ("install", "upgrade")),
                         (("kubectl",), ("apply", "rollout")), (("terraform", "tofu"), ("apply",)),
                         (("pulumi",), ("up",))):
         t = _tool(seg, *names)
@@ -402,7 +408,8 @@ def _own_or_local(host: str) -> bool:
     raw = (host or "").strip().strip("[]")
     if _LOCAL_HOST.match(host or "") or _LOCAL_HOST.match(raw):
         return True
-    return bool(_OWN_SITE.search(raw.lower()))
+    name = raw.lower()
+    return any(name == site or name.endswith("." + site) for site in _own_sites())
 
 
 def _own_site_inline_check(segs: List[Segment]) -> bool:

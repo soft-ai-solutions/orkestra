@@ -126,13 +126,14 @@ def strip_hooks(doc: Any) -> Dict[str, Any]:
             hooks[event] = rest
         else:
             hooks.pop(event)
-    doc["hooks"] = hooks
+    if hooks or "hooks" in doc:
+        doc["hooks"] = hooks
     return doc
 
 
 def _read_json(p: Path) -> Any:
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        return json.loads(p.read_text(encoding="utf-8-sig"))        # a BOM (Windows editors) is not corruption
     except (OSError, ValueError):
         return None
 
@@ -154,6 +155,8 @@ def _write_hooks(hp: Path, doc: Dict[str, Any], actions: List[str], dry: bool) -
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + f".{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        if target.exists():
+            shutil.copymode(target, tmp)            # a file the user keeps private stays private
         fh.write(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     replace_file(tmp, target)
 
@@ -187,6 +190,8 @@ def _write_text(p: Path, text: str, actions: List[str], dry: bool, label: str) -
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        if p.exists():
+            shutil.copymode(p, tmp)
         fh.write(text)
     replace_file(tmp, p)
 
@@ -341,11 +346,12 @@ def vscode_merge(cur: Dict[str, Any], plugin: str, permissions: Optional[str], r
     doc = dict(cur)
     locs = dict(doc.get("chat.pluginLocations") or {}) if isinstance(doc.get("chat.pluginLocations"), dict) else {}
     if remove:
-        locs.pop(plugin, None)
-        if locs:
-            doc["chat.pluginLocations"] = locs
-        else:
-            doc.pop("chat.pluginLocations", None)
+        if plugin in locs:                      # anything else under this key is not ours
+            locs.pop(plugin)
+            if locs:
+                doc["chat.pluginLocations"] = locs
+            else:
+                doc.pop("chat.pluginLocations")
         if doc.get("chat.permissions.default") in ((permissions,) if permissions else ("autoApprove", "autopilot")):
             doc.pop("chat.permissions.default")
         if model and doc.get("chat.defaultModel") == model:
@@ -390,7 +396,7 @@ def vscode_settings(path: Path, plugin: str, permissions: Optional[str], remove:
     cur: Any = {}
     if path.exists():
         try:
-            raw = path.read_text(encoding="utf-8")
+            raw = path.read_text(encoding="utf-8-sig")
             cur = json.loads(raw) if raw.strip() else {}
         except (OSError, ValueError):
             raise EN.EngineError(i18n.t("cli.kit_vscode_bad_json", path=path))

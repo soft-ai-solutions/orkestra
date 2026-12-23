@@ -9,7 +9,7 @@ would be judging another file than the one written. So the directory is followed
                           (`cd "$X"`, `cd -`, pushd/popd, eval/source, a `cd` inside a loop or a pipeline …)
 
 Unknown is a state of its own: the caller refuses relative work until a command starts with `cd <absolute path>`.
-Light module (stdlib only, no shell parser import): it runs for every shell call of every chat.
+Light module (stdlib only, the shell parser is imported for a heredoc only): it runs for every shell call of every chat.
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ import re
 import shutil
 from typing import List, Optional, Tuple
 
-_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 MOVERS = ("cd", "chdir", "pushd", "popd")
 UNKNOWABLE = ("eval", "source", ".", "pushd", "popd", "exec", "trap",       # may move the shell in ways not visible here
               "z", "zi", "j", "autojump", "up", "..", "...", "....", "-")   # well-known directory jumpers / aliases
@@ -43,15 +42,11 @@ def redefines(command: str) -> bool:
 
 
 def _strip_heredocs(cmd: str) -> str:
-    lines, out, pending = cmd.split("\n"), [], []
-    for line in lines:
-        if pending:
-            if line.strip() == pending[0]:
-                pending.pop(0)
-            continue
-        out.append(line)
-        pending += [m.group(2) for m in _HEREDOC_RE.finditer(line)]
-    return "\n".join(out)
+    """Without heredoc bodies, also those fed to a shell: that is a child process, its `cd` does not move this one."""
+    if "<<" not in cmd:
+        return cmd
+    from .shellparse import scan_heredocs               # only a command with `<<` pays for the import
+    return scan_heredocs(cmd, keep_shell=False)[0]
 
 
 def _commands(cmd: str) -> Optional[List[Tuple[List[str], str]]]:

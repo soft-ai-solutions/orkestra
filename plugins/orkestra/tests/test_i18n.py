@@ -94,6 +94,23 @@ class TestResolution(unittest.TestCase):
         self.config({"lang": "en"})
         self.assertEqual(i18n.lang({"LANG": "tr_TR.UTF-8"}), "en")
 
+    def test_two_writes_with_the_same_time_stamp_are_both_seen(self):
+        path = self.tmp / "config.json"
+        self.config({"lang": "tr"})
+        first = path.stat().st_mtime_ns
+        self.assertEqual(i18n.lang({}), "tr")
+        self.config({"lang": "en"})                                 # same size, and a coarse clock gives the same mtime
+        os.utime(path, ns=(first, first))
+        self.assertEqual(i18n.lang({"LANG": "tr_TR.UTF-8"}), "en")
+
+    def test_a_settled_config_file_is_read_once(self):
+        path = self.tmp / "config.json"
+        self.config({"lang": "tr"})
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+        self.assertEqual(i18n.lang({}), "tr")
+        with mock.patch.object(Path, "read_text", side_effect=AssertionError("read again")):
+            self.assertEqual(i18n.lang({"LANG": "en_US.UTF-8"}), "tr")
+
     def test_auto_falls_through_to_locale(self):
         self.config({"lang": "auto"})
         self.assertEqual(i18n.lang({"LANG": "tr_TR.UTF-8"}), "tr")

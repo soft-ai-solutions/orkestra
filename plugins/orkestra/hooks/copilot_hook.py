@@ -10,7 +10,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
@@ -34,6 +34,15 @@ EVENTS = {
     "Stop": "Stop",
     "SubagentStop": "SubagentStop",
 }
+# VS Code calls an MCP tool `mcp_<server>_<tool>`; the guards know Claude's `mcp__<server>__<tool>`.
+_MCP_TOOL = re.compile(r"^mcp_(?!_)(.+?)_((?:replace|insert|rename|delete|safe_delete|create|write|edit|move|remove)_.+"
+                       r"|execute_shell_command|run_shell|shell_exec|execute_command|run_command)$", re.I)
+
+
+def _mcp_name(tool: str) -> str:
+    return _MCP_TOOL.sub(lambda m: f"mcp__{m.group(1)}__{m.group(2).lower()}", tool)
+
+
 TOOL_NAMES = {
     "bash": "Bash",
     "run_in_terminal": "Bash",
@@ -55,7 +64,19 @@ TOOL_NAMES = {
     "runsubagent": "Agent",
     "run_subagent": "Agent",
     "ask_user": "AskUserQuestion",
+    # VS Code's own tools (their PreToolUse payload carries these names and camelCase arguments)
+    "create_file": "Write",
+    "insert_edit_into_file": "Edit",
+    "replace_string_in_file": "Edit",
+    "multi_replace_string_in_file": "Edit",
+    "edit_notebook_file": "Edit",
+    "read_file": "Read",
+    "grep_search": "Grep",
+    "file_search": "Glob",
 }
+# Argument names of the Copilot CLI and VS Code tools -> the ones the guards read (only where the latter is missing).
+ARG_NAMES = (("filePath", "file_path"), ("newString", "new_string"), ("new_str", "new_string"), ("file_text", "content"),
+             ("code", "content"), ("newCode", "content"), ("includePattern", "glob"))
 AGENT_ROLES = ("scout", "researcher", "architect", "plan-critic", "implementer", "reviewer", "adversary", "verifier")
 RESUME_COMMAND = re.compile(r"^\s*/orkestra(?::|-)resume\b", re.I)
 RUN_MARKER = re.compile(r"(?m)^\[orkestra:(?:bind|unbind)\] project=(.+?) run=(\S+)(?: home=.+?)?\s*$")
@@ -273,17 +294,20 @@ def normalize_event(event_name: str, event: Dict[str, Any]) -> Dict[str, Any]:
 
     if event_name in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
         tool_name = str(event.get("tool_name") or event.get("toolName") or "")
-        normalized["tool_name"] = TOOL_NAMES.get(tool_name.casefold(), tool_name)
+        normalized["tool_name"] = TOOL_NAMES.get(tool_name.casefold(), _mcp_name(tool_name))
         tool_input = event.get("tool_input", event.get("toolArgs"))
         if isinstance(tool_input, str):             # `toolArgs` arrives as a JSON string: the command must stay readable
             try:                                    # (a bind marker counts only in the output of `orkestra start|resume`)
                 tool_input = json.loads(tool_input)
-            except ValueError:
-                tool_input = {}
+            except ValueError:                      # apply_patch is free-form: its argument is the patch itself
+                tool_input = {"input": tool_input} if tool_name.casefold() == "apply_patch" else {}
         if not isinstance(tool_input, dict):
             tool_input = {}
         else:
             tool_input = dict(tool_input)
+            for theirs, ours in ARG_NAMES:
+                if theirs in tool_input:
+                    tool_input.setdefault(ours, tool_input[theirs])
         if normalized["tool_name"] in ("Agent", "Task"):
             agent = tool_input.get("subagent_type") or tool_input.get("agent") or tool_input.get("agent_name")
             if agent:
@@ -305,6 +329,37 @@ def normalize_event(event_name: str, event: Dict[str, Any]) -> Dict[str, Any]:
         normalized["last_assistant_message"] = event.get("last_assistant_message") or event.get("response") or ""
 
     return normalized
+
+
+def _per_file(event: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """One event per file the call writes: the guards judge one path at a time, a patch or a multi-replace names many."""
+    ti = event.get("tool_input")
+    if event.get("tool_name") != "Edit" or not isinstance(ti, dict):
+        return [event]
+    files: Dict[str, str] = {}
+    for key in ("input", "patch"):
+        if isinstance(ti.get(key), str):
+            files.update((path, ti[key]) for path in EN.patch_paths(ti[key]))
+    for item in ti["replacements"] if isinstance(ti.get("replacements"), list) else []:
+        if isinstance(item, dict) and isinstance(item.get("filePath"), str) and item["filePath"]:
+            files[item["filePath"]] = files.get(item["filePath"], "") + str(item.get("newString") or "") + "\n"
+    own = [event] if not files or any(ti.get(k) for k in ("file_path", "path")) else []
+    return own + [dict(event, tool_input={"file_path": path, "content": text}) for path, text in files.items()]
+
+
+def _merge(outputs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The answers of several events as one: a denial wins, contexts are joined."""
+    texts = []
+    for out in outputs:
+        specific = out.get("hookSpecificOutput")
+        specific = specific if isinstance(specific, dict) else {}
+        if specific.get("permissionDecision"):
+            return out
+        if specific.get("additionalContext"):
+            texts.append(str(specific["additionalContext"]))
+    if len(outputs) < 2 or not texts:
+        return outputs[0] if outputs else {}
+    return {"hookSpecificOutput": {"additionalContext": "\n".join(dict.fromkeys(texts))}}
 
 
 def _copilot_output(event_name: str, output: Dict[str, Any]) -> Dict[str, Any]:
@@ -374,16 +429,25 @@ def handle_event(event_name: str, event: Dict[str, Any]) -> Dict[str, Any]:
             return deny_output("[orkestra:roles] Copilot subagent has no active run binding; tool call blocked.")
         captured = io.StringIO()
         dispatch._ANSWER.update(closed=False, emitted=False)   # this path skips dispatch.main(), which re-opens the answer
+        answers: List[str] = []
+
+        def run_all() -> None:                                  # one deadline for all files of the call
+            for one in _per_file(normalized):
+                start = len(captured.getvalue())
+                handler(one)
+                answers.append(captured.getvalue()[start:].strip())
+                if event_name == "PreToolUse" and answers[-1]:
+                    return                                      # denied: the rest does not matter
+
         with contextlib.redirect_stdout(captured):
-            dispatch.run_with_hook_deadline(lambda: handler(normalized))
-        raw = captured.getvalue().strip()
-        if not raw:
+            dispatch.run_with_hook_deadline(run_all)
+        outputs = [json.loads(text) for text in answers if text]
+        if not outputs:
             base = context_output(event_name, resume_context) if resume_context else {}
             return _mention_one_chat(event_name, base)
-        raw_output = json.loads(raw)
-        if not isinstance(raw_output, dict):
+        if not all(isinstance(item, dict) for item in outputs):
             raise ValueError("Orkestra hook returned a non-object")
-        output = raw_output
+        output = _merge(outputs)
         translated = _copilot_output(event_name, output)
         if resume_context:
             translated.update(context_output(event_name, "\n\n".join(

@@ -23,7 +23,7 @@ class TestProjectGitignore(helpers.Sandbox):
         self.assertNotEqual(gi.read_bytes(), before)
         if shutil_git():
             cp = subprocess.run(["git", "check-ignore", "-v", "--", ".orkestra/runs/state.json"],
-                                cwd=project, capture_output=True, text=True)
+                                cwd=project, capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(cp.returncode, 0, cp.stderr)
             self.assertIn(".orkestra/", cp.stdout)
 

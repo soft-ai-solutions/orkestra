@@ -754,3 +754,69 @@ test("owner bak / müdahale: report, chat note, chat stop, Orkestra job reply an
   assert.equal(await hooks.before_dispatch(dm("müdahale 2 durdur"), {}), undefined);
   fs.rmSync(monitorDir, { recursive: true, force: true });
 });
+
+test("autopilot: requests queued while the notifier starts an older one are kept", async () => {
+  lang("en");
+  let open = [{ project_name: "pomi", status: "active", title: "t", mode: "headless", phase: "implement" }];
+  let late = null;
+  const h = autoHarness({
+    watch: () => ok(open),
+    start: async (argv) => {
+      if (argv[4] === "older request") {
+        for (const request of ["late one", "late two"]) {
+          late = await h.tools.orkestra_run.execute("c", { project: "tinko", request });
+        }
+      }
+      return ok({ id: JOB, project: argv[3] });
+    },
+  });
+  await h.tools.orkestra_run.execute("c", { project: "pomi", request: "older request" });
+  open = [{ project_name: "tinko", status: "active", title: "t", mode: "headless", phase: "implement" }];
+  const stateDir = path.join(tmp, "state-late");
+  await runService(h, stateDir);
+  assert.equal(late.details.queued, true);
+  const saved = JSON.parse(fs.readFileSync(path.join(stateDir, "plugins", "orkestra-bridge", "state.json"), "utf8"));
+  assert.deepEqual(saved.queue.map((q) => q.request), ["late one", "late two"]);
+});
+
+test("a link with a media name does not carry a file of another kind into a job", async () => {
+  lang("en");
+  const ocHome = path.join(tmp, "openclaw-link");
+  const inbound = path.join(ocHome, "media", "inbound");
+  fs.mkdirSync(inbound, { recursive: true });
+  fs.writeFileSync(path.join(inbound, "settings.json"), "{}");
+  fs.writeFileSync(path.join(inbound, "real.png"), "png");
+  fs.symlinkSync(path.join(inbound, "settings.json"), path.join(inbound, "photo.png"));
+  fs.symlinkSync(path.join(inbound, "real.png"), path.join(inbound, "alias.png"));
+  const saved = process.env.OPENCLAW_STATE_DIR;
+  process.env.OPENCLAW_STATE_DIR = ocHome;
+  try {
+    const h = autoHarness();
+    const res = await h.tools.orkestra_run.execute("c", { project: "pomi", request: "use this picture",
+      attachments: ["media://inbound/photo.png", "media://inbound/alias.png"] });
+    assert.equal(res.details.attachments, 1);
+  } finally {
+    if (saved === undefined) delete process.env.OPENCLAW_STATE_DIR;
+    else process.env.OPENCLAW_STATE_DIR = saved;
+  }
+});
+
+test("owner routing: digits of a project name, 'acil' and a status bar do not redirect an order", async () => {
+  const { parseIntervene, isReviveRequest, isStatusQuestion } = await import("./logic.js");
+  assert.deepEqual(parseIntervene("müdahale 2048-game: skip the tests"), { action: "note", target: "2048-game", text: "skip the tests" });
+  assert.deepEqual(parseIntervene("müdahale 3d-game durdur"), { action: "stop", target: "3d-game", text: "" });
+  assert.deepEqual(parseIntervene("müdahale 3nolu işe selam"), { action: "note", target: "3", text: "selam" });
+  assert.deepEqual(parseIntervene("müdahale 12 durdur"), { action: "stop", target: "12", text: "" });
+  for (const text of ["ide eklentisi için acil bir görsel hazırla", "acaba ide açık mı"]) {
+    assert.equal(isReviveRequest(text), false, text);
+  }
+  for (const text of ["ide'yi aç", "açar mısın ide", "ide'yi yeniden aç"]) {
+    assert.equal(isReviveRequest(text), true, text);
+  }
+  for (const text of ["make the status bar green in kafadar", "kafadar progress bar mavi olsun", "shop status page is broken"]) {
+    assert.equal(isStatusQuestion(text), false, text);
+  }
+  for (const text of ["status", "progress of kafadar?", "kafadar status"]) {
+    assert.equal(isStatusQuestion(text), true, text);
+  }
+});

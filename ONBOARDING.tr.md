@@ -194,8 +194,8 @@ bash ./install.sh --uninstall           # macOS ve Linux; ~/.orkestra'yı da sil
 python install.py --uninstall --dry-run # her sistemde: önce nelerin kaldırılacağını yazdır
 ```
 
-Kaldırma, Claude Code eklentisini ve marketplace'ini, Cursor ve Copilot hook girdilerini, PATH kısayolunu ve macOS bridge
-LaunchAgent'ını siler. `install.sh`'nin eklediği MCP sunucularına dokunmaz (`claude mcp remove <ad>` ile kaldır). `--purge`
+Kaldırma, Claude Code eklentisini ve marketplace'ini, Cursor ve Copilot hook girdilerini, Pi skill'lerini ve
+eklentisini, PATH kısayolunu ve macOS bridge LaunchAgent'ını siler. `install.sh`'nin eklediği MCP sunucularına dokunmaz (`claude mcp remove <ad>` ile kaldır). `--purge`
 Orkestra klasörünü (ayarlar, run geçmişi, bridge token'ı) yalnız onayladığında ya da `--yes` verdiğinde siler.
 Projelerinin içindeki `.orkestra/` klasörlerine hiçbir zaman dokunulmaz. Artık çözümlenemeyen bir `hooks.json`
 kaldırmayı 1 çıkış koduyla durdurur ve hiçbir şeyi değiştirmez: dosyayı düzeltip yeniden çalıştır.

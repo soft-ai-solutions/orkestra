@@ -51,26 +51,44 @@ def _word(prefix: str, ident: Any, default: str = "", code: Optional[str] = None
 
 # ---------------------------------------------------------------- discovery
 
+def _is_dir(path: Path) -> bool:
+    """Path.is_dir() raises PermissionError below a folder we may not enter (Python 3.9 to 3.13): that is "no" here."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def _run_dirs(project: Path) -> List[Path]:
+    """The run folders of a project that can be read, by name (one locked folder must not hide every other run)."""
+    try:
+        return sorted(d for d in paths.runs_dir(project).iterdir() if _is_dir(d) and os.access(str(d), os.R_OK | os.X_OK))
+    except OSError:
+        return []
+
+
 def _project_dirs(workspace: Path) -> Iterable[Path]:
     seen = set()
     for key in active_runs():
         p = Path(key)
-        if p.is_dir() and p not in seen:
+        if _is_dir(p) and p not in seen:
             seen.add(p)
             yield p
-    if not workspace.is_dir():
+    try:
+        children = sorted(workspace.iterdir())
+    except OSError:
         return
-    for child in sorted(workspace.iterdir()):
-        if not child.is_dir() or child.name.startswith(".") or child.name in SKIP_DIRS:
+    for child in children:
+        if not _is_dir(child) or child.name.startswith(".") or child.name in SKIP_DIRS:
             continue
-        if (child / ".orkestra" / "runs").is_dir():
+        if _is_dir(child / ".orkestra" / "runs"):
             if child not in seen:
                 seen.add(child)
                 yield child
             continue
         try:                                    # one level deeper (e.g. ~/Projects/clients/acme)
             for sub in sorted(child.iterdir()):
-                if sub.is_dir() and not sub.name.startswith(".") and (sub / ".orkestra" / "runs").is_dir() \
+                if _is_dir(sub) and not sub.name.startswith(".") and _is_dir(sub / ".orkestra" / "runs") \
                         and sub not in seen:
                     seen.add(sub)
                     yield sub
@@ -119,10 +137,7 @@ def discover(project: Optional[Path] = None, include_all: bool = False, recent_h
     now = time.time()
     found = []
     for proj in projects:
-        rdir = paths.runs_dir(proj)
-        if not rdir.is_dir():
-            continue
-        for d in rdir.iterdir():
+        for d in _run_dirs(proj):
             sp = d / "state.json"
             st = read_json(sp)
             if sp.is_file() and not isinstance(st, dict):
@@ -261,11 +276,12 @@ def _agent_commands() -> List[str]:
     global _proc_commands
     now = time.time()
     stamp, rows = _proc_commands
-    if rows and now - stamp < 2.0:
+    if 0 <= now - stamp < 2.0:                      # an empty answer counts too: else every run of a poll starts a `ps`
         return rows
     try:
         import subprocess
-        cp = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True, timeout=3)
+        cp = subprocess.run(["ps", "-axo", "command="], capture_output=True, encoding="utf-8",
+                            errors="replace", timeout=3)      # any process may carry bytes that are not UTF-8
         found = [ln for ln in (cp.stdout or "").splitlines() if "--model" in ln] if cp.returncode == 0 else []
     except (OSError, subprocess.SubprocessError):
         found = []
@@ -448,7 +464,7 @@ def _cap(text: str, limit: int = 600) -> str:
 # ---- activity feed
 
 def _row_id(ts: float, agent: str, tool: str, what: str) -> str:
-    return hashlib.sha1(f"{ts}|{agent}|{tool}|{what}".encode("utf-8")).hexdigest()[:10]
+    return hashlib.sha1(f"{ts}|{agent}|{tool}|{what}".encode("utf-8", "replace")).hexdigest()[:10]
 
 
 def _deny_parts(what: str) -> Tuple[str, str]:
@@ -889,12 +905,13 @@ def _process_etimes() -> List[tuple]:
     global _proc_etime
     now = time.time()
     stamp, rows = _proc_etime
-    if rows and now - stamp < 2.0:
+    if 0 <= now - stamp < 2.0:
         return rows
     found: List[tuple] = []
     try:
         import subprocess
-        cp = subprocess.run(["ps", "-axo", "etime=,command="], capture_output=True, text=True, timeout=3)
+        cp = subprocess.run(["ps", "-axo", "etime=,command="], capture_output=True, encoding="utf-8",
+                            errors="replace", timeout=3)
         if cp.returncode == 0:
             for line in (cp.stdout or "").splitlines():
                 bits = line.strip().split(None, 1)
@@ -2238,7 +2255,7 @@ function compactDur(s){s=Math.max(0,s|0);
  let h=Math.floor(s/3600),m=Math.floor(s%3600/60);
  if(h<24)return m?fmt(L.dur_hm,{h:h,m:m}):fmt(L.dur_h,{h:h});
  const d=Math.floor(h/24);h=h%24;return h?fmt(L.dur_dh,{d:d,h:h}):fmt(L.dur_d,{d:d});}
-function tokMark(n){if(n===null||n===undefined||n==="")return "";n=Math.max(0,n|0);
+function tokMark(n){if(n===null||n===undefined||n==="")return "";n=Math.max(0,Math.floor(Number(n)||0));   // not n|0: a long run passes 2^31 tokens
  if(n<1000)return " ("+n+")";
  if(n<1000000){var whole=Math.floor(n/1000),tenth=Math.floor((n%1000+50)/100);if(tenth===10){whole++;tenth=0;}
   return tenth?" ("+whole+"."+tenth+"k)":" ("+whole+"k)";}
@@ -3112,6 +3129,7 @@ async function openTools(){
 function closeTools(){dlgShut($("tl"));refocus(S.tlTrigger);S.tlTrigger=null;}
 async function loadJobs(){
  const ul=$("tl-jobs"),r=await req(cpath("jobs")),list=r.ok&&Array.isArray(r.jobs)?r.jobs:[],kids=[];
+ S.tlArm={};                                             // the new buttons say "cancel" again: each needs its two presses again
  if(!r.ok)kids.push(el("li","ri",cerr(r)));else if(!list.length)kids.push(el("li","ri",L.ui_tl_jobs_none));
  list.forEach(j=>{
   const li=el("li","ri"),body=el("div","rb"),foot=el("div","rf"),tim=el("time","",shortStamp(j.updated||j.created));
@@ -3132,7 +3150,7 @@ async function onToolsJobs(e){
  if(r.ok){const msg=fmt(L.ui_tl_job_cancelled,{project:b.dataset.project||""});toast(msg);announce(msg);retryNow();await loadJobs();}
  else{b.disabled=false;setText(b,L.ui_tl_job_cancel);announce(cerr(r));toast(cerr(r));}}
 async function clearRuns(apply){
- const h=parseFloat(String($("tl-hours").value||"").replace(",","."));
+ const h=apply&&S.tlHours?S.tlHours:parseFloat(String($("tl-hours").value||"").replace(",","."));   // apply closes what the preview listed
  if(!(h>=1&&h<=8760)){fieldErr("tl-hours-err",L.ui_tl_hours_err,$("tl-hours"));refocus($("tl-hours"));announce(L.ui_tl_hours_err);return;}
  fieldErr("tl-hours-err","",$("tl-hours"));const out=$("tl-clear-out"),btn=apply&&S.tlApply?S.tlApply:$("tl-preview");btn.disabled=true;
  const r=await req("/api/console/clear",{body:{hours:h,apply:!!apply},timeout:90000});btn.disabled=false;
@@ -3142,7 +3160,7 @@ async function clearRuns(apply){
  if(!n&&!d){out.replaceChildren(el("p","dlg-p",L.ui_tl_none));announce(L.ui_tl_none);return;}
  const ul=el("ul","rlist");(r.closed||[]).forEach(x=>{const li=el("li","ri0",[x.project,x.run_id,fmt(L.ui_tl_idle,{dur:dur(x.idle)}),x.title].filter(Boolean).join(" \u00b7 "));
   li.dir="auto";ul.append(li);});
- const b=el("button","btn cbtn danger",fmt(L.ui_tl_apply,{n:n}));b.type="button";b.dataset.act="clearapply";S.tlApply=b;
+ const b=el("button","btn cbtn danger",fmt(L.ui_tl_apply,{n:n}));b.type="button";b.dataset.act="clearapply";S.tlApply=b;S.tlHours=h;
  out.replaceChildren(el("p","dlg-p",fmt(L.ui_tl_would,{n:n,d:d})),ul,b);}
 async function runDoctor(){
  const b=$("tl-doc-run"),sum=$("tl-doc-sum"),out=$("tl-doc-out");b.disabled=true;setText(b,L.ui_tl_doc_busy);
@@ -3535,7 +3553,10 @@ def build_id(signature: Optional[tuple] = None) -> str:
 
 
 def sources_compile(old: tuple, new: tuple) -> bool:
-    """Do the modules that changed since `old` still compile? A half-saved file must not take the dashboard down."""
+    """Do the modules that changed since `old` still compile? A half-saved file must not take the dashboard down, and neither
+    must a package folder that is gone (an update removed the old plugin version): there is nothing to start again from."""
+    if not new:
+        return False
     before = {name: (m, sz) for name, m, sz in old}
     for name, m, sz in new:
         if before.get(name) == (m, sz):
@@ -3587,10 +3608,7 @@ def _locate(key: str, project: Optional[Path] = None, workspace: Optional[Path] 
         return None
     projects = [project] if project else list(_project_dirs(workspace or paths.workspace_root()))
     for proj in projects:
-        rdir = paths.runs_dir(proj)
-        if not rdir.is_dir():
-            continue
-        for d in rdir.iterdir():
+        for d in _run_dirs(proj):
             st = read_json(d / "state.json")
             if isinstance(st, dict) and st.get("run_id") and _view_key(proj, str(st["run_id"])) == key:
                 return proj, st
@@ -3666,6 +3684,7 @@ def make_handler(project: Optional[Path], port: int, fresh: Optional[_Freshness]
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")      # Pause / Abort must not be clickable inside another site's frame
             self.send_header("X-Orkestra-Time", f"{time.time():.3f}")
             if fresh is not None:
                 self.send_header("X-Orkestra-Build", fresh.build)
@@ -3762,7 +3781,7 @@ def make_handler(project: Optional[Path], port: int, fresh: Optional[_Freshness]
             if self.headers.get("Origin", "") not in allowed_origins or site != "same-origin":
                 self._refuse(403, "origin")
                 return
-            if not hmac.compare_digest(self.headers.get("X-Orkestra-Token", ""), token):
+            if not hmac.compare_digest(self.headers.get("X-Orkestra-Token", "").encode("utf-8", "replace"), token.encode("utf-8")):
                 self._refuse(403, "token")
                 return
             if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
@@ -3834,7 +3853,9 @@ def _watch_code(srv: Any, fresh: _Freshness, reload_flag: threading.Event, inter
         now = code_signature()
         if now == seen:
             continue
-        if sources_compile(seen, now):
+        # compared with what is RUNNING, not with the last look: a file that was saved broken is still broken when another one
+        # changes later.
+        if sources_compile(fresh.started, now):
             reload_flag.set()
             srv.shutdown()
             return
@@ -3867,7 +3888,7 @@ def probe_dashboard(port: int, timeout: float = 2.0) -> str:
 def _run_text(argv: List[str]) -> str:
     import subprocess
     try:
-        cp = subprocess.run(argv, capture_output=True, text=True, timeout=3)
+        cp = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace", timeout=3)
     except (OSError, subprocess.SubprocessError):
         return ""
     return cp.stdout.strip() if cp.returncode == 0 else ""
@@ -3984,6 +4005,11 @@ def dashboard(project: Optional[Path], port: int, open_browser: bool, replace: b
     from http.server import ThreadingHTTPServer
     import secrets
 
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, request: Any, client_address: Any) -> None:
+            if not isinstance(sys.exc_info()[1], ConnectionError):      # the page was closed mid-reply: nothing went wrong
+                super().handle_error(request, client_address)
+
     if os.environ.get("CLAUDECODE") and not sys.stdout.isatty():
         sys.stderr.write("orkestra: dashboard is a long-running server — the user starts it in their own terminal "
                          "(`orkestra dashboard --open`). Use `orkestra watch --once` here.\n")
@@ -3998,8 +4024,7 @@ def dashboard(project: Optional[Path], port: int, open_browser: bool, replace: b
     for round_ in range(2):
         for attempt in range(40 if patient else 1):      # the previous incarnation may still be closing its socket
             try:
-                srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(project, port, fresh, controls=not read_only,
-                                                                              token=token))
+                srv = Server(("127.0.0.1", port), make_handler(project, port, fresh, controls=not read_only, token=token))
                 break
             except OSError as exc:
                 last_exc = exc

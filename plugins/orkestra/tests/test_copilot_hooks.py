@@ -69,7 +69,7 @@ class TestCopilotHookAdapter(FlowBase):
         payload = {"hook_event_name": "PreToolUse", "session_id": self.sid, "cwd": str(self.proj),
                    "tool_name": "Edit", "tool_input": {"file_path": str(self.proj / "calc.py")}}
         cp = subprocess.run([sys.executable, str(PLUGIN / "hooks" / "copilot_hook.py"), "PreToolUse"],
-                            input=json.dumps(payload), capture_output=True, text=True, env=dict(os.environ))
+                            input=json.dumps(payload), capture_output=True, text=True, encoding="utf-8", env=dict(os.environ))
         self.assertEqual(cp.returncode, 0, cp.stderr)
         out = json.loads(cp.stdout)
         self.assertEqual(out.get("permissionDecision"), "deny")

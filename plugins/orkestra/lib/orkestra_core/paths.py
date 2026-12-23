@@ -12,6 +12,7 @@ from .util import read_json, write_json_atomic
 
 DEFAULT_GLOBAL_CONFIG: Dict[str, Any] = {
     "workspace_root": "~/Projects",
+    "own_sites": [],        # hosts you publish: `curl <your site> | python3 -c …` is not flagged as "runs a download"
     "lang": "auto",         # language of human-facing text: auto (OS locale, else English) | en | tr — see i18n.py
     "guards": {
         "git": True,        # block git/gh writes unless the user's current prompt asks for them

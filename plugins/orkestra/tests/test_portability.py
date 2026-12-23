@@ -113,7 +113,7 @@ class TestFileLock(TmpCase):
         code = ("import sys, time; sys.path.insert(0, sys.argv[1]); from orkestra_core import util; from pathlib import Path\n"
                 "with util.file_lock(Path(sys.argv[2])):\n    print('held', flush=True); time.sleep(1.0)\n")
         target = self.tmp / "contended.json"
-        proc = subprocess.Popen([sys.executable, "-c", code, str(helpers.LIB), str(target)], stdout=subprocess.PIPE, text=True)
+        proc = subprocess.Popen([sys.executable, "-c", code, str(helpers.LIB), str(target)], stdout=subprocess.PIPE, text=True, encoding="utf-8")
         self.addCleanup(proc.stdout.close)
         self.addCleanup(proc.wait)
         self.assertEqual(proc.stdout.readline().strip(), "held")
@@ -462,7 +462,7 @@ class LauncherCase(TmpCase):
         return base
 
     def run_sh(self, script, *args, env=None, stdin="payload"):
-        return subprocess.run([SH, str(script), *args], input=stdin + "\n", capture_output=True, text=True,
+        return subprocess.run([SH, str(script), *args], input=stdin + "\n", capture_output=True, text=True, encoding="utf-8",
                               env=env if env is not None else self.env(), timeout=60)
 
 
@@ -623,7 +623,7 @@ class TestHookLauncher(LauncherCase):
                               "tool_input": {"command": dangerous}, "cwd": str(self.tmp)})
         env = self.env(CLAUDE_PLUGIN_ROOT=str(PLUGIN), ORKESTRA_WORKSPACE=str(self.tmp / "ws"), ORKESTRA_LANG="en")
         cp = subprocess.run([SH, str(RUN_HOOK), str(PLUGIN / "hooks" / "dispatch.py"), "PreToolUse"], input=payload,
-                            capture_output=True, text=True, env=env, timeout=120)
+                            capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertEqual(json.loads(cp.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
 
@@ -633,12 +633,12 @@ class TestHookLauncher(LauncherCase):
         payload = json.dumps({"hook_event_name": "SessionStart", "session_id": "port", "cwd": str(self.tmp)})
         env = self.env(OS="Windows_NT", CLAUDE_PLUGIN_ROOT=str(PLUGIN), ORKESTRA_WORKSPACE=str(self.tmp / "ws"))
         cp = subprocess.run([SH, str(RUN_HOOK), str(PLUGIN / "hooks" / "dispatch.py"), "SessionStart"], input=payload,
-                            capture_output=True, text=True, env=env, timeout=120)
+                            capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
         self.assertEqual(cp.returncode, 0, cp.stderr)
 
     def test_the_launcher_has_no_bashisms(self):
         for sh in dict.fromkeys(filter(None, ("/bin/sh", shutil.which("dash"), shutil.which("bash")))):
-            cp = subprocess.run([sh, "-n", str(RUN_HOOK)], capture_output=True, text=True)
+            cp = subprocess.run([sh, "-n", str(RUN_HOOK)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual((cp.returncode, cp.stderr), (0, ""), sh)
         text = RUN_HOOK.read_text(encoding="utf-8")
         self.assertTrue(text.startswith("#!/bin/sh\n"))
@@ -652,7 +652,7 @@ class TestHookLauncher(LauncherCase):
 class TestCliLauncher(LauncherCase):
     def cli(self, *args, env=None, via_sh=True):
         argv = ([SH] if via_sh else []) + [str(BIN), *args]
-        return subprocess.run(argv, capture_output=True, text=True, env=env if env is not None else self.env(), timeout=60)
+        return subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=env if env is not None else self.env(), timeout=60)
 
     def real_python(self, name):
         return write_script(self.fake / name, f'exec "{sys.executable}" "$@"')
@@ -664,12 +664,12 @@ class TestCliLauncher(LauncherCase):
         self.real_python("python3")
         # `sh -n` cannot be used (it parses the Python half too); run the file under every shell this machine has
         for sh in dict.fromkeys(filter(None, ("/bin/sh", shutil.which("dash"), shutil.which("bash")))):
-            cp = subprocess.run([sh, str(BIN), "version"], capture_output=True, text=True, env=self.env(), timeout=60)
+            cp = subprocess.run([sh, str(BIN), "version"], capture_output=True, text=True, encoding="utf-8", env=self.env(), timeout=60)
             self.assertEqual(cp.returncode, 0, f"{sh}: {cp.stderr}")
             self.assertRegex(cp.stdout, r"^orkestra \d+\.\d+", sh)
 
     def test_python_reads_it_as_before(self):
-        cp = subprocess.run([sys.executable, str(BIN), "version"], capture_output=True, text=True, env=self.env(), timeout=60)
+        cp = subprocess.run([sys.executable, str(BIN), "version"], capture_output=True, text=True, encoding="utf-8", env=self.env(), timeout=60)
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertRegex(cp.stdout, r"^orkestra \d+\.\d+\.\d+")
 
@@ -709,7 +709,7 @@ class TestCliLauncher(LauncherCase):
         shim = self.tmp / "shim"
         shim.mkdir()
         os.symlink(BIN, shim / "orkestra")
-        cp = subprocess.run([str(shim / "orkestra"), "version"], capture_output=True, text=True, env=self.env(), timeout=60)
+        cp = subprocess.run([str(shim / "orkestra"), "version"], capture_output=True, text=True, encoding="utf-8", env=self.env(), timeout=60)
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertRegex(cp.stdout, r"^orkestra \d+\.\d+")
 
@@ -820,7 +820,7 @@ class TestPythonVersionCompatibility(unittest.TestCase):
             exe = shutil.which(name)
             if exe:
                 probe = subprocess.run([exe, "-c", "import sys; print(sys.version_info[:2] == (3, 9))"],
-                                       capture_output=True, text=True)
+                                       capture_output=True, text=True, encoding="utf-8")
                 if probe.stdout.strip() == "True":
                     found = exe
                     break
@@ -835,7 +835,7 @@ class TestPythonVersionCompatibility(unittest.TestCase):
                 "print(len(names))\n")
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", ORKESTRA_HOME=tempfile.gettempdir())
         cp = subprocess.run([found, "-c", code, str(PLUGIN / "lib"), str(PLUGIN / "hooks"), str(ROOT / "bridge")],
-                            capture_output=True, text=True, env=env, timeout=120)
+                            capture_output=True, text=True, encoding="utf-8", env=env, timeout=120)
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertGreater(int(cp.stdout.strip()), 20)
 

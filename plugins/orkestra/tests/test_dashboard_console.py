@@ -261,6 +261,15 @@ class TestRunsFromThePage(ConsoleCase):
         self.assertEqual(list(paths.stops_dir().glob("*.json")), [])
         self.assertEqual(self.svc.calls[-1], ("POST", "/jobs/abc123def456/reply?lang=en", {"text": "/orkestra:resume demo"}))
 
+    def test_two_job_writes_with_the_same_time_stamp_are_both_seen(self):
+        rec = self.home / "bridge" / "jobs" / "abc123def456.json"
+        self.job_file(status="running")
+        first = rec.stat().st_mtime_ns
+        self.assertEqual(CO.job_for(self.proj, self.rid)["status"], "running")
+        self.job_file(status="paused")
+        os.utime(rec, ns=(first, first))
+        self.assertEqual(CO.job_for(self.proj, self.rid)["status"], "paused")
+
     def _continue_error(self):
         with self.assertRaises(CO.ConsoleError) as cm:
             CO.continue_run(self.proj, self.rid)

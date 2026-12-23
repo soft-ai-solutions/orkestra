@@ -66,9 +66,10 @@ def ensure_project_gitignore(project: Path) -> bool:
     if not gi.is_file():
         return False
     try:
-        text = gi.read_text(encoding="utf-8")
+        raw_bytes = gi.read_bytes()
     except OSError:
         return False
+    text = raw_bytes.decode("utf-8", "replace")             # any encoding: only ASCII lines are compared
     covered = False
     for raw in text.splitlines():
         line = raw.strip()
@@ -79,9 +80,11 @@ def ensure_project_gitignore(project: Path) -> bool:
             break
     if covered:
         return False
-    suffix = "" if text.endswith("\n") or text == "" else "\n"
-    addition = suffix + "# orkestra: local run state stays out of the repository\n.orkestra/\n"
-    write_text_atomic(gi, text + addition)
+    nl = "\r\n" if b"\r\n" in raw_bytes else "\n"
+    suffix = "" if text.endswith("\n") or text == "" else nl
+    addition = f"{suffix}# orkestra: local run state stays out of the repository{nl}.orkestra/{nl}"
+    with open(gi, "ab") as fh:              # appended: the user's bytes, line ends, mode and symlink stay as they are
+        fh.write(addition.encode("ascii"))
     return True
 
 
@@ -277,6 +280,19 @@ def point_current(project: Path, run_id: Optional[str]) -> None:
         pass
 
 
+def _release_run(project: Path, run_id: str) -> None:
+    """Take a stopped run out of the project index and `.orkestra/current`, unless they already name another run."""
+    if active_runs().get(str(Path(project))) in (None, run_id):
+        set_active_run(project, None)
+    link = paths.okdir(project) / "current"
+    try:
+        other = link.is_symlink() and Path(os.readlink(str(link))).name != run_id
+    except OSError:
+        other = False
+    if not other:
+        point_current(project, None)
+
+
 def resume_run(project: Path, run_id: Optional[str]) -> Dict[str, Any]:
     project = project.resolve(strict=False)
     rid = run_id or project_active_run(project)
@@ -424,7 +440,7 @@ def preconditions(project: Path, st: Dict[str, Any], target: str) -> List[str]:
         if kind_of(st) in ("writing", "general"):
             problems += deliverable_file_problems(fdir / "deliverable.md")
     elif target == "review":
-        changed = S.changed_files(project, rdir)            # ONE scan serves the newest-change check and the integrity check
+        changed = S.changed_files(project, rdir, strict=True)      # ONE scan serves the newest-change check and the integrity check
         last = read_json(rdir / "gates-verify.json")
         if not isinstance(last, dict):
             problems.append("`orkestra gate verify` has not been run")
@@ -435,7 +451,7 @@ def preconditions(project: Path, st: Dict[str, Any], target: str) -> List[str]:
             if env_names and not read_text(fdir / "gates-waiver.md").strip():
                 problems.append(i18n.t("runs.gates_env_waiver_needed", names=", ".join(env_names)))
             newest_change = _newest_change_mtime(project, rdir, changed)
-            if newest_change and newest_change > float(last.get("ts", 0)):
+            if (newest_change and newest_change > float(last.get("ts", 0))) or _gone_since(rdir, last, changed):
                 problems.append("files changed after the last `orkestra gate verify` — run it again")
         ver = read_text(fdir / "verification.md")
         if PP.verdict(ver) not in ("PASS", "PASS_WITH_NOTES"):
@@ -457,15 +473,18 @@ def preconditions(project: Path, st: Dict[str, Any], target: str) -> List[str]:
             if open_items:
                 problems.append(f"open review items: {', '.join(open_items)}")
         last = read_json(rdir / "gates-verify.json")
-        newest_change = _newest_change_mtime(project, rdir)
-        if isinstance(last, dict) and newest_change and newest_change > float(last.get("ts", 0)):
+        changed = S.changed_files(project, rdir, strict=True)
+        newest_change = _newest_change_mtime(project, rdir, changed)
+        if not isinstance(last, dict):
+            problems.append("no readable result of `orkestra gate verify` — run it again")
+        elif (newest_change and newest_change > float(last.get("ts", 0))) or _gone_since(rdir, last, changed):
             problems.append("code changed during review fixes — run `orkestra gate verify` again")
-        elif isinstance(last, dict) and not (last.get("comparison") or {}).get("ok"):
+        elif not (last.get("comparison") or {}).get("ok"):
             problems.append("last gate verify is not green")
-        elif isinstance(last, dict) and any(r.get("carried_from") for r in last.get("results") or []):
+        elif any(r.get("carried_from") for r in last.get("results") or []):
             carried = [r for r in (last.get("results") or []) if r.get("carried_from")]
             # An empty product diff may keep the baseline. A carry after a real edit still needs one full run.
-            if not (carried and all(r.get("unchanged_tree") for r in carried) and not S.changed_files(project, rdir)):
+            if not (carried and all(r.get("unchanged_tree") for r in carried) and not changed):
                 problems.append("the last gate verify carried gates forward: run `orkestra gate verify --all` once so the "
                                 "final proof covers every gate")
     elif target == "done":
@@ -493,6 +512,19 @@ def _newest_change_mtime(project: Path, rdir: Path, changed: Optional[List[Dict[
         except OSError:
             newest = max(newest, 0.0)
     return newest
+
+
+def _gone_since(rdir: Path, last: Dict[str, Any], changed: List[Dict[str, Any]]) -> List[str]:
+    """Files that existed when the last `gate verify` started and are gone now. A deletion leaves no mtime behind, so
+    _newest_change_mtime cannot see it. Files only the gates wrote (reports, caches) come and go: they do not count."""
+    seen = last.get("files")
+    if not isinstance(seen, dict):                          # a result written by an older version
+        return []
+    now = {c["path"]: c.get("change") for c in changed}
+    out = [rel for rel, change in now.items()
+           if change == "deleted" and not str(seen.get(rel) or "").startswith("gone:")]
+    edits = read_json(rdir / "snapshot" / "edits.json", default={}) or {}
+    return out + [rel for rel, sig in seen.items() if rel not in now and rel in edits and str(sig).endswith(":created")]
 
 
 def deps_problems(project: Path, st: Dict[str, Any]) -> List[str]:
@@ -579,6 +611,10 @@ def phase_next(project: Path, run_id: str, note: str = "") -> Tuple[str, str]:
         cur = st["phase"]
         if cur == "done":
             raise OrkestraError("run is already done")
+        status = str(st.get("status") or "")
+        if status in ("blocked", "paused") or status in TERMINAL_STATUSES:      # the same rule as phase_back
+            raise OrkestraError(f"run '{run_id}' is {status}: `phase next` does not lift that. "
+                                f"Ask the user; they resume or unblock it.")
         target = PHASES[PHASES.index(cur) + 1]
         if target == "implement" and st.get("approval_mode", "autopilot") == "autopilot":
             rdir = paths.run_dir(project, run_id)
@@ -620,8 +656,7 @@ def phase_next(project: Path, run_id: str, note: str = "") -> Tuple[str, str]:
         st["history"].append({"at": now_iso(), "from": cur, "to": target, "note": note})
     ledger(project, run_id, f"phase {cur} → {target}" + (f" — {note}" if note else ""))
     if target == "done":
-        set_active_run(project, None)
-        point_current(project, None)
+        _release_run(project, run_id)
         # Regenerable Playwright/Android dumps grow across runs; wipe them after delivery (fail-open).
         try:
             from . import artifacts as ART
@@ -761,14 +796,12 @@ def set_status(project: Path, run_id: str, status: str, reason: str = "", source
             _apply_status(project, st, status, reason, source)
     except _Unchanged:
         if status in ("aborted", "paused"):
-            set_active_run(project, None)
-            point_current(project, None)
+            _release_run(project, run_id)
         return False
     ledger(project, run_id, f"status {prev} → {status}" + (f": {reason}" if reason else ""))
     if status in ("aborted", "paused"):
         # Paused must leave the workspace index too: otherwise a foreign chat can re-lease the run.
-        set_active_run(project, None)
-        point_current(project, None)
+        _release_run(project, run_id)
     if who is not None and prev != status:
         record_status_row(project, run_id, prev, status, who)
     return True
@@ -1153,7 +1186,15 @@ def run_evidence(project: Path, run_id: str, label: str, cmd: List[str]) -> Dict
         code, out = 124, "[orkestra] TIMEOUT"
     except OSError as exc:
         code, out = G._spawn_failure(exc)
-    log = rdir / f"{safe}-{int(time.time())}.log"
+    stamp, n = f"{safe}-{int(time.time())}", 1
+    log = rdir / f"{stamp}.log"
+    while True:                                     # two checks with one label in the same second keep two logs
+        try:
+            os.close(os.open(str(log), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+            break
+        except FileExistsError:
+            n += 1
+            log = rdir / f"{stamp}-{n}.log"
     write_text_atomic(log, f"$ {shell_cmd}\n\n{out}\n[exit {code}]\n")
     ledger(project, run_id, f"evidence {safe}: exit {code} ({shell_cmd}) → {log.name}")
     return {"exit": code, "log": str(log), "rel": f"evidence/{log.name}", "tail": tail_lines(out, 30, 3000)}
@@ -1206,6 +1247,23 @@ def _full_verify_forced(project: Path) -> bool:
 BASELINE_SKIP_SECONDS = 120         # a baseline failure at least this slow is not re-run by `gate verify`
 
 
+def _keep_passes(project: Path, run_id: str, results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """A baseline run again once source edits are allowed describes the edited tree, not the start: a gate that passed
+    in the recorded baseline and fails now keeps its pass, so `gate verify` still calls it a regression."""
+    st = read_json(paths.run_dir(project, run_id) / "state.json")
+    phase = st.get("phase") if isinstance(st, dict) else None
+    if phase not in PHASES or PHASES.index(phase) < PHASES.index("implement"):
+        return results
+    first = read_json(paths.run_dir(project, run_id) / "gates-baseline.json")
+    before = (first.get("results") or []) if isinstance(first, dict) else []
+    passed = {r.get("name"): r for r in before if r.get("ok")}
+    kept = [r["name"] for r in results if not r["ok"] and r["name"] in passed]
+    if kept:
+        ledger(project, run_id,
+               f"gate baseline re-run during {phase}: {', '.join(kept)} fails now, the recorded pass stays")
+    return [passed[r["name"]] if r["name"] in kept else r for r in results]
+
+
 def gates_baseline(project: Path, run_id: str) -> Tuple[List[Dict[str, Any]], str]:
     cfg = paths.project_config(project)
     rdir = paths.run_dir(project, run_id)
@@ -1214,8 +1272,9 @@ def gates_baseline(project: Path, run_id: str) -> Tuple[List[Dict[str, Any]], st
     def keep(rs: List[Dict[str, Any]]) -> None:
         G.save_results(part, rs, {"ts": time.time(), "partial": True})
 
-    results = G.run_all(project, cfg.get("gates") or [], rdir / "evidence", "baseline",
+    results = G.run_all(project, G.unique_names(cfg.get("gates") or []), rdir / "evidence", "baseline",
                         parallel=_gate_parallel(project), on_result=keep)
+    results = _keep_passes(project, run_id, results)
     G.save_results(rdir / "gates-baseline.json", results, {"ts": time.time()})
     try:
         part.unlink()
@@ -1233,8 +1292,9 @@ def gates_verify(project: Path, run_id: str, resume: bool = False, full: bool = 
     bmap = {r["name"]: r for r in base}
     label = f"verify-{int(time.time())}"
     full = full or _full_verify_forced(project)
-    gates = [g for g in (cfg.get("gates") or []) if g.get("enabled") is not False]
-    files = _file_sigs(project, S.changed_files(project, rdir))
+    configured = G.unique_names(cfg.get("gates") or [])
+    gates = [g for g in configured if g.get("enabled") is not False]
+    files = _file_sigs(project, S.changed_files(project, rdir, strict=True))
     stamp = _stamp_of(files)
     # A written refusal changes no product file. The baseline already ran the suite. Re-running it only
     # spends the hour again. A later product edit leaves this path and runs the gates.
@@ -1262,7 +1322,7 @@ def gates_verify(project: Path, run_id: str, resume: bool = False, full: bool = 
     last = read_json(rdir / "gates-verify.json")
     lres = {r["name"]: r for r in (last.get("results") or [])} if isinstance(last, dict) else {}
     lfiles = last.get("files") if isinstance(last, dict) else None
-    for g in cfg.get("gates") or []:
+    for g in configured:
         name = g.get("name")
         b = bmap.get(name)
         if g.get("enabled") is False or name in reuse or full:

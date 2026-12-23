@@ -542,7 +542,7 @@ class TestInstallPyMessages(unittest.TestCase):
 class TestInstallSh(Sandbox):
     def test_it_parses_in_every_bash(self):
         for bash in BASH:
-            cp = subprocess.run([bash, "-n", str(INSTALL_SH)], capture_output=True, text=True)
+            cp = subprocess.run([bash, "-n", str(INSTALL_SH)], capture_output=True, text=True, encoding="utf-8")
             self.assertEqual((cp.returncode, cp.stderr), (0, ""), bash)
 
     def test_help_lists_every_flag_and_points_windows_users_to_install_py(self):

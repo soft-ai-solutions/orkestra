@@ -52,7 +52,7 @@ def install_cursor(home: Path, names: Optional[Sequence[str]] = None) -> List[Di
     target = _cursor_file(home)
     if target.exists():
         try:
-            doc = json.loads(target.read_text(encoding="utf-8"))
+            doc = json.loads(target.read_text(encoding="utf-8-sig"))
         except ValueError as exc:
             raise McpError("bad_json", i18n.t("cli.kit_bad_json", path=target)) from exc
         if not isinstance(doc, dict):
@@ -108,7 +108,7 @@ def install_copilot_file(home: Path, names: Optional[Sequence[str]] = None) -> L
     target = _copilot_file(home)
     if target.exists():
         try:
-            doc = json.loads(target.read_text(encoding="utf-8"))
+            doc = json.loads(target.read_text(encoding="utf-8-sig"))
         except ValueError as exc:
             raise McpError("bad_json", i18n.t("cli.kit_bad_json", path=target)) from exc
         if not isinstance(doc, dict):
@@ -315,7 +315,7 @@ def _server_names(path: Path) -> Set[str]:
     if not path.is_file():
         return set()
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return set()
     if not isinstance(doc, dict):

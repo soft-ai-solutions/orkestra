@@ -257,7 +257,7 @@ class TestQuietEvents(Sandbox):
 
     def test_the_hook_event_name_of_the_payload_counts_when_there_is_no_argument(self):
         p = subprocess.run([sys.executable, str(DISPATCH)], input=json.dumps(self.event("PreToolUse", tool_name="Bash",
-                           tool_input={"command": "git push origin main"})), capture_output=True, text=True, env=self.env)
+                           tool_input={"command": "git push origin main"})), capture_output=True, text=True, encoding="utf-8", env=self.env)
         self.assertEqual(p.returncode, 0)
         self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")      # not skipped
 
@@ -293,7 +293,7 @@ sys.stderr.write("\nMODULES:" + json.dumps(sorted(sys.modules)))
 class TestImportGraph(Sandbox):
     def modules(self, name, payload):
         cp = subprocess.run([sys.executable, "-c", RUNNER, name, str(DISPATCH), json.dumps(payload)], capture_output=True,
-                            text=True, env=self.env, timeout=60)
+                            text=True, encoding="utf-8", env=self.env, timeout=60)
         self.assertIn("MODULES:", cp.stderr, cp.stderr[-400:])
         return set(json.loads(cp.stderr.split("MODULES:", 1)[1])), cp
 
@@ -693,7 +693,7 @@ class TestDispatchStub(Sandbox):
         self.assertEqual((cp.returncode, cp.stdout), (0, ""))
 
     def test_garbage_on_stdin_fails_open_and_is_logged(self):
-        cp = subprocess.run([sys.executable, str(DISPATCH), "PreToolUse"], input="{not json", capture_output=True, text=True,
+        cp = subprocess.run([sys.executable, str(DISPATCH), "PreToolUse"], input="{not json", capture_output=True, text=True, encoding="utf-8",
                             env=self.env)
         self.assertEqual((cp.returncode, cp.stdout), (0, ""))
         self.assertIn("ERROR in PreToolUse", (self.home / "logs" / "hooks.log").read_text(encoding="utf-8"))
@@ -820,7 +820,7 @@ class TestHooksJsonLauncher(unittest.TestCase):
         full.update(env)
         if self.log.exists():
             self.log.unlink()
-        cp = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, env=full, timeout=30)
+        cp = subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, encoding="utf-8", env=full, timeout=30)
         return cp, (self.log.read_text() if self.log.exists() else "")
 
     def test_on_posix_with_python3_the_hook_is_exec_d_directly(self):

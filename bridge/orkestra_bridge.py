@@ -44,6 +44,7 @@ import os
 import re
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -149,10 +150,19 @@ def load_config() -> Dict[str, Any]:
 
 def save_json(path: Path, data: Any, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")      # threads save the same file at the same time
+    try:
+        # created with its final mode: the bridge token is never readable by others, not even for a moment
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def now() -> str:
@@ -209,9 +219,10 @@ def load_job(job_id: str) -> Optional[Dict[str, Any]]:
     if not re.match(r"^[a-f0-9]{8,32}$", job_id or ""):
         return None
     try:
-        return json.loads(job_path(job_id).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+        job = json.loads(job_path(job_id).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
         return None
+    return job if isinstance(job, dict) and job.get("id") else None
 
 
 def save_job(job: Dict[str, Any]) -> None:
@@ -227,9 +238,26 @@ def list_jobs(chat_id: Optional[str] = None) -> List[Dict[str, Any]]:
                 j = json.loads(p.read_text(encoding="utf-8"))
             except Exception:
                 continue
+            if not isinstance(j, dict) or not j.get("id"):
+                continue
             if chat_id is None or str(j.get("chat_id")) == str(chat_id):
                 out.append(j)
     return sorted(out, key=lambda j: j.get("created", ""))
+
+
+WAITING = ("awaiting_user", "blocked", "paused")      # the person's next message continues the job
+
+
+def waiting_job(chat_id: str) -> Optional[Dict[str, Any]]:
+    """The job of this chat a plain message answers: the latest open question, else the latest blocked or paused job
+    that no newer job of its project has replaced."""
+    jobs = list_jobs(chat_id)
+    asking = [j for j in jobs if j.get("status") == "awaiting_user"]
+    if asking:
+        return asking[-1]
+    latest = {j.get("project"): j["id"] for j in list_jobs()}
+    held = [j for j in jobs if j.get("status") in WAITING and latest.get(j.get("project")) == j["id"]]
+    return held[-1] if held else None
 
 
 def public(job: Dict[str, Any]) -> Dict[str, Any]:
@@ -570,7 +598,22 @@ def reply_job(cfg: Dict[str, Any], job: Dict[str, Any], text: str) -> Dict[str, 
             raise ValueError(str(exc))
     job["auto_resumes"] = 0                  # a human answered: the automatic-continuation budget starts over
     job.pop("limit_wait", None)              # ...and takes over from the wait for a usage limit to reset
-    run_turn(cfg, job, text, new=not job.get("turns"))
+    before = job.get("status")
+    with _lock:                              # two answers at the same moment: the first one gets the job
+        now_status = (load_job(job["id"]) or job).get("status")
+        if now_status == "running":
+            raise ValueError(t("bridge.job.still_running"))
+        if now_status in ("done", "error", "cancelled"):
+            raise ValueError(t("bridge.job.closed", status=now_status))
+        job["status"] = "running"
+        save_job(job)
+    try:
+        run_turn(cfg, job, text, new=not job.get("turns"))
+    except Exception:
+        if job["id"] not in _procs:
+            job["status"] = before
+            _save_unless_cancelled(job)
+        raise
     return job
 
 
@@ -699,6 +742,13 @@ def _stop_orphan(job: Dict[str, Any]) -> None:
         send(getattr(signal, "SIGKILL", signal.SIGTERM))
 
 
+def _refuse_turn(cfg: Dict[str, Any], job: Dict[str, Any], status: str, message: str) -> None:
+    """The turn cannot start: say why, unless the person cancelled the job while the engine was being checked."""
+    job["status"], job["last_message"] = status, message
+    if _save_unless_cancelled(job):
+        notify(cfg, job)
+
+
 def _prepare_turn(cfg: Dict[str, Any], job: Dict[str, Any], prompt: str, new: bool,
                   said: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Build the command of one headless turn (may talk to the Cursor hook for up to 45 s: never under the global
@@ -709,19 +759,14 @@ def _prepare_turn(cfg: Dict[str, Any], job: Dict[str, Any], prompt: str, new: bo
     if engine == "cursor":
         why = cursor_ready(cfg, Path(job["project_path"]))      # every turn: the hooks may have been removed meanwhile
         if why:
-            job["status"], job["last_message"] = "awaiting_user", t("bridge.turn.cursor_not_started", why=why)
-            save_job(job)
-            notify(cfg, job)
+            _refuse_turn(cfg, job, "awaiting_user", t("bridge.turn.cursor_not_started", why=why))
             return None
         prof = job.get("profile") if (job.get("profile") or {}).get("engine") == "cursor" else None
         binary = (FB.resolve_bin(prof) if prof else None) or cursor_bin(cfg) or str(cfg.get("cursor_bin") or "agent")
         # print mode fires no prompt hook: the hook layer hears the user's words from us (approval, git permission)
         ctx = EN.driver_prompt("cursor", job["session_id"], said or prompt, job["project_path"])
         if ctx is None:     # the hook layer refused to hear us: this bridge was started from inside an agent's shell
-            job["status"] = "awaiting_user"
-            job["last_message"] = t("bridge.turn.cursor_agent_shell")
-            save_job(job)
-            notify(cfg, job)
+            _refuse_turn(cfg, job, "awaiting_user", t("bridge.turn.cursor_agent_shell"))
             return None
         spec = EN.headless_command("cursor", binary, job["session_id"], (ctx + "\n\n" if ctx else "") + prompt, new,
                                    {"model": (prof or {}).get("model") or cfg.get("cursor_model"),
@@ -729,9 +774,7 @@ def _prepare_turn(cfg: Dict[str, Any], job: Dict[str, Any], prompt: str, new: bo
     elif engine == "copilot":
         why = copilot_ready(cfg)
         if why:
-            job["status"], job["last_message"] = "error", t("bridge.turn.copilot_not_started", why=why)
-            save_job(job)
-            notify(cfg, job)
+            _refuse_turn(cfg, job, "error", t("bridge.turn.copilot_not_started", why=why))
             return None
         binary = copilot_bin(cfg)
         options = copilot_options(cfg, str(job.get("approval_mode") or "autopilot"),
@@ -743,15 +786,11 @@ def _prepare_turn(cfg: Dict[str, Any], job: Dict[str, Any], prompt: str, new: bo
     elif engine == "pi":
         binary = EN.binary("pi", OP.global_config())
         if not binary:
-            job["status"], job["last_message"] = "error", t("bridge.turn.binary_missing", engine="pi", binary="pi")
-            save_job(job)
-            notify(cfg, job)
+            _refuse_turn(cfg, job, "error", t("bridge.turn.binary_missing", engine="pi", binary="pi"))
             return None
         from orkestra_core import pikit as PK
         if not PK.skills_installed() or not PK.guards_installed():
-            job["status"], job["last_message"] = "error", t("cli.pi_skills_required")
-            save_job(job)
-            notify(cfg, job)
+            _refuse_turn(cfg, job, "error", t("cli.pi_skills_required"))
             return None
         spec = EN.headless_command("pi", binary, job["session_id"], prompt, new, {})
     else:
@@ -775,7 +814,12 @@ def _prepare_turn(cfg: Dict[str, Any], job: Dict[str, Any], prompt: str, new: bo
 def run_turn(cfg: Dict[str, Any], job: Dict[str, Any], prompt: str, new: bool, said: Optional[str] = None) -> None:
     """One headless turn. `said` = the user's own words when `prompt` wraps them in instructions (first Cursor turn)."""
     prep = _prepare_turn(cfg, job, prompt, new, said)
-    if prep is not None:
+    if prep is None:
+        return
+    with _lock:                             # a cancel during the engine check wins
+        if (load_job(job["id"]) or job).get("status") == "cancelled":
+            job["status"] = "cancelled"
+            return
         _start_turn(cfg, job, prep)
 
 
@@ -850,7 +894,8 @@ def failover_now(cfg: Dict[str, Any], job_id: str) -> None:
         cur["session_id"] = EN.new_session("cursor", str(FB.resolve_bin(prof) or cursor_bin(cfg)), cur["project_path"])
     else:
         cur["session_id"] = str(uuid.uuid4())
-    save_job(cur)
+    if not _save_unless_cancelled(cur):     # creating a Cursor chat takes seconds
+        return
     prep = _prepare_turn(cfg, cur, EN.resume_prompt(engine, str(cur.get("project") or "")), True, "/orkestra-resume")
     if prep is None:
         return
@@ -930,6 +975,17 @@ def _start_turn(cfg: Dict[str, Any], job: Dict[str, Any], prep: Dict[str, Any]) 
                 pass
             out, err = "", f"{type(exc).__name__}: {exc}"
         _procs.pop(job["id"], None)
+        try:
+            finish(out, err, reason)
+        except Exception as exc:        # the agent is gone: a job left "running" would block its project for ever
+            log(f"job {job['id']} turn result lost: {type(exc).__name__}: {exc}")
+            with _lock:
+                cur = load_job(job["id"]) or job
+                if cur.get("status") == "running" and job["id"] not in _procs:
+                    cur.pop("driver", None)
+                    _refuse_turn(cfg, cur, "awaiting_user", t("bridge.turn.auto_resume_failed", error=exc))
+
+    def finish(out: str, err: str, reason: str) -> None:
         fresh = load_job(job["id"]) or job
         if fresh.get("status") == "cancelled":
             return
@@ -1051,14 +1107,20 @@ def cancel_job(job: Dict[str, Any]) -> None:
     elif driver_pid(job):
         _stop_orphan(job)
     with _lock:
+        fresh = load_job(job["id"])             # the turn may have saved its result since the caller read the job
+        if fresh:
+            job.clear()
+            job.update(fresh)
         job.pop("driver", None)
         job["status"] = "cancelled"
         save_job(job)
     if job.get("owner"):
         from orkestra_core import state as ST
         ST.clear_owner_grant(str(job.get("session_id") or ""))
+    # the job's own run: the project may have another one open by now (a person working in the editor)
+    run = ["--run", str(job["run_id"])] if job.get("run_id") else []
     try:
-        subprocess.run([sys.executable, str(ORKESTRA_BIN), "abort", "-p", job["project_path"], "bridge: user cancelled"],
+        subprocess.run([sys.executable, str(ORKESTRA_BIN), "abort", "-p", job["project_path"], *run, "bridge: user cancelled"],
                        capture_output=True, timeout=30)
     except Exception:
         pass
@@ -1199,22 +1261,22 @@ def handle_command(cfg: Dict[str, Any], chat_id: str, text: str) -> str:
             for j in jobs)) if jobs else t("bridge.cmd.no_jobs")
         return head + "\n\n" + t("bridge.cmd.live_header") + "\n" + live_text(live_runs(cfg))
     if _RE_CANCEL.match(text):
-        open_jobs = [j for j in list_jobs(chat_id) if j.get("status") in ("running", "awaiting_user", "queued")]
+        open_jobs = [j for j in list_jobs(chat_id) if j.get("status") in ("running", "queued") + WAITING]
         if not open_jobs:
             return t("bridge.cmd.no_open_job")
         cancel_job(open_jobs[-1])
         return t("bridge.cmd.cancelled", id=open_jobs[-1]["id"])
-    waiting = [j for j in list_jobs(chat_id) if j.get("status") == "awaiting_user"]
+    waiting = waiting_job(chat_id)
     if not waiting:
         running = [j for j in list_jobs(chat_id) if j.get("status") == "running"]
         if running:
             return t("bridge.cmd.still_running")
         return t("bridge.cmd.nothing_waiting") + "\n\n" + usage()
     try:
-        reply_job(cfg, waiting[-1], text)
+        reply_job(cfg, waiting, text)
     except ValueError as exc:
         return str(exc)
-    return t("bridge.cmd.resumed", project=waiting[-1]["project"], id=waiting[-1]["id"])
+    return t("bridge.cmd.resumed", project=waiting["project"], id=waiting["id"])
 
 
 def telegram_poller(cfg: Dict[str, Any], stop: threading.Event) -> None:
@@ -1304,7 +1366,7 @@ class Handler(BaseHTTPRequestHandler):
     def _auth(self) -> bool:
         token = self.cfg.get("token") or ""
         got = self.headers.get("Authorization", "").replace("Bearer ", "", 1).strip() or self.headers.get("X-Orkestra-Token", "")
-        if not token or not secrets.compare_digest(token, got):
+        if not token or not secrets.compare_digest(token.encode("utf-8"), got.encode("utf-8")):
             self._send(401, {"error": "unauthorized"})
             return False
         return True
@@ -1313,6 +1375,8 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if n > 200_000:
             raise ValueError("body too large")
+        if n < 0:                               # read(-1) would wait for the client to hang up
+            raise ValueError("bad Content-Length")
         raw = self.rfile.read(n) if n else b"{}"
         data = json.loads(raw.decode("utf-8") or "{}")
         if not isinstance(data, dict):
@@ -1395,11 +1459,11 @@ class Handler(BaseHTTPRequestHandler):
                 reply_job(self.cfg, job, str(data.get("text", "")))
                 return self._send(202, public(job))
             if url.path == "/reply":
-                waiting = [j for j in list_jobs(str(data.get("chat_id"))) if j.get("status") == "awaiting_user"]
+                waiting = waiting_job(str(data.get("chat_id")))
                 if not waiting:
                     return self._send(409, {"error": t("bridge.err.no_waiting_job")})
-                reply_job(self.cfg, waiting[-1], str(data.get("text", "")))
-                return self._send(202, public(waiting[-1]))
+                reply_job(self.cfg, waiting, str(data.get("text", "")))
+                return self._send(202, public(waiting))
             if url.path == "/telegram":
                 chat = str(data.get("chat_id", ""))
                 allowed = {str(x) for x in (self.cfg.get("telegram") or {}).get("allowed_chat_ids") or []}
@@ -1516,6 +1580,22 @@ def recover_jobs() -> None:
             save_job(j)
 
 
+def base_url(cfg: Dict[str, Any]) -> str:
+    host = str(cfg["host"])
+    return f"http://{f'[{host}]' if ':' in host else host}:{cfg['port']}"
+
+
+def make_server(host: str, port: int) -> ThreadingHTTPServer:
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+        def handle_error(self, request: Any, client_address: Any) -> None:
+            if not isinstance(sys.exc_info()[1], ConnectionError):      # the page was closed mid-reply: nothing went wrong
+                super().handle_error(request, client_address)
+
+    return Server((host, port), Handler)
+
+
 def serve(cfg: Dict[str, Any]) -> None:
     if not cfg.get("token"):
         sys.exit(t("bridge.serve.no_token"))
@@ -1523,7 +1603,7 @@ def serve(cfg: Dict[str, Any]) -> None:
         sys.exit(t("bridge.serve.non_loopback"))
     recover_jobs()
     Handler.cfg = cfg
-    server = ThreadingHTTPServer((cfg["host"], int(cfg["port"])), Handler)
+    server = make_server(cfg["host"], int(cfg["port"]))
     stop = threading.Event()
     threading.Thread(target=telegram_poller, args=(cfg, stop), daemon=True).start()
     threading.Thread(target=watchdog_loop, args=(cfg, stop), daemon=True).start()
@@ -1679,7 +1759,7 @@ def doctor(argv: List[str]) -> int:
     except ValueError as exc:
         line(False, t("bridge.doctor.default_engine"), str(exc))
     try:
-        urllib.request.urlopen(f"http://{cfg['host']}:{cfg['port']}/health", timeout=2)
+        urllib.request.urlopen(base_url(cfg) + "/health", timeout=2)
         line(True, t("bridge.doctor.bridge_up"), f"{cfg['host']}:{cfg['port']}")
     except Exception:
         line(False, t("bridge.doctor.bridge_down"), f"python3 {Path(__file__).resolve()} serve")
@@ -1707,20 +1787,19 @@ def launchd() -> int:
     if sys.platform != "darwin":
         print(t("bridge.launchd.not_macos", command=f"{sys.executable} {Path(__file__).resolve()} serve"))
         return 1
+    import plistlib
     plist = Path("~/Library/LaunchAgents/com.orkestra.bridge.plist").expanduser()
     plist.parent.mkdir(parents=True, exist_ok=True)
     path_env = os.environ.get("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
-    plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>com.orkestra.bridge</string>
-  <key>ProgramArguments</key><array><string>{sys.executable}</string><string>{Path(__file__).resolve()}</string><string>serve</string></array>
-  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{path_env}</string><key>LANG</key><string>{i18n.job_locale()}</string></dict>
-  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>{HOME}/logs/bridge.out</string>
-  <key>StandardErrorPath</key><string>{HOME}/logs/bridge.err</string>
-</dict></plist>
-""", encoding="utf-8")
+    plist.write_bytes(plistlib.dumps({           # escapes paths that hold & or <
+        "Label": "com.orkestra.bridge",
+        "ProgramArguments": [sys.executable, str(Path(__file__).resolve()), "serve"],
+        "EnvironmentVariables": {"PATH": path_env, "LANG": i18n.job_locale()},
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "StandardOutPath": f"{HOME}/logs/bridge.out",
+        "StandardErrorPath": f"{HOME}/logs/bridge.err",
+    }, sort_keys=False))
     print(t("bridge.launchd.wrote", plist=plist))
     return 0
 

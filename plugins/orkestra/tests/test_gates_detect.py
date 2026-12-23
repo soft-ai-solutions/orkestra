@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import helpers  # noqa: F401
 from orkestra_core import gates as G
@@ -90,6 +91,11 @@ KEEP = [
 
 
 class TestDetectRows(unittest.TestCase):
+    def setUp(self):                    # the rows name the POSIX commands; Windows has its own test (test_audit_runs)
+        patch = mock.patch.object(G, "_IS_WINDOWS", False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def detect(self, files):
         td = Path(tempfile.mkdtemp(prefix="orkestra-det-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(td, ignore_errors=True))

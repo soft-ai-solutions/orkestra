@@ -72,7 +72,11 @@ CONTENT_DUMPERS = {
     "jq", "yq", "python", "python3", "node", "ruby", "perl", "source", ".", "cp", "scp", "rsync", "curl",
     "wget", "openssl", "pbcopy", "xclip", "diff", "cmp", "vim", "vi", "nano", "code", "open", "dotenv",
     "printenv", "plutil", "security", "zip", "tar", "gpg", "iconv", "column", "paste", "fold", "tr",
+    "dd", "rev", "pr", "expand", "unexpand", "view", "vimdiff", "ditto", "install", "ln", "comm", "join", "split", "gzip",
+    "bzip2", "xz", "zstd", "7z", "gcat", "ghead", "gtail", "ggrep", "gsort", "gcut", "gcp", "gbase64", "textutil",
 }
+# `git <sub>` that prints file contents
+GIT_CONTENT_SUBS = {"show", "diff", "blame", "annotate", "cat-file", "log", "grep", "difftool"}
 
 TEMP_PREFIXES = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", "/dev/")
 
@@ -170,6 +174,159 @@ def is_secret_path(path: str, extra: Iterable[str] = (), allow: Iterable[str] = 
     return False
 
 
+_BRACES_RE = re.compile(r"\{([^{}]*,[^{}]*)\}")
+
+
+def _brace_words(word: str) -> List[str]:
+    """`{.env,.envrc}` -> both words (bounded)."""
+    out, todo = [], [word]
+    while todo and len(out) < 64:
+        w = todo.pop()
+        m = _BRACES_RE.search(w)
+        if m:
+            todo += [w[:m.start()] + x + w[m.end():] for x in m.group(1).split(",")[:32]]
+        else:
+            out.append(w)
+    return out
+
+
+# names a glob is tried against; its literal start must already point at them, so `*`, `*.*` and `i*` are no secret
+_GLOB_SAMPLES = (".env", ".env.local", ".env.production", ".envrc", "id_rsa", "id_ed25519", "id_ecdsa", ".netrc", ".git-credentials")
+
+
+def is_secret_word(word: str, extra: Iterable[str] = (), allow: Iterable[str] = ()) -> bool:
+    """`is_secret_path` for a word of a command line: also the globs and braces the shell expands to a secret file."""
+    for w in _brace_words(word):
+        if is_secret_path(w, extra, allow):
+            return True
+        folder, _, last = w.lower().rpartition("/")
+        lead = re.split(r"[*?\[]", last)[0]
+        if lead == last:
+            continue
+        if not lead and not last.strip("*") and folder.rsplit("/", 1)[-1] == ".ssh":
+            return True                             # `cat ~/.ssh/*`
+        if len(lead) >= 3 and any(x.startswith(lead) and fnmatch.fnmatch(x, last) for x in _GLOB_SAMPLES):
+            return True
+    return False
+
+
+# Search tools: their first operand is a pattern (jq: a filter), not a file. {program: short options with a value}
+_PATTERN_FIRST = {"grep": "ABCmdD", "egrep": "ABCmdD", "fgrep": "ABCmdD", "ggrep": "ABCmdD", "rg": "ABCmgtTjMrE", "ag": "ABCmG",
+                  "jq": "L"}
+_PATTERN_LONG_VALUES = {"--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context",
+                        "--before-context", "--replace", "--threads", "--max-depth", "--max-columns", "--sort", "--sortr",
+                        "--color", "--colors", "--encoding", "--include", "--exclude", "--exclude-dir", "--ignore", "--indent"}
+_EXCLUDE_PROGRAMS = {"grep", "egrep", "fgrep", "ggrep", "rg", "ag", "tar", "gtar", "bsdtar", "rsync", "diff", "zip"}
+
+
+def _pattern_index(prog: str, a: List[str]) -> int:
+    """Index of the word that is the pattern of a search tool, -1 when every operand may be a file (a pattern given with
+    `-e` / `-f`, or an option cluster that could hold one of them)."""
+    valued = _PATTERN_FIRST.get(prog)
+    if valued is None:
+        return -1
+    i = 0
+    while i < len(a):
+        x = a[i]
+        if x == "--":
+            return i + 1 if i + 1 < len(a) else -1
+        if x.startswith("--"):
+            if x.startswith(("--regexp", "--file", "--from-file")) and x != "--files-with-matches" and x != "--files-without-match":
+                return -1
+            if prog == "jq" and x in ("--arg", "--argjson", "--slurpfile", "--rawfile"):
+                i += 2
+            elif x in _PATTERN_LONG_VALUES:
+                i += 1
+        elif x.startswith("-") and len(x) > 1:
+            if set(x[1:]) & (set("f") if prog == "jq" else set("ef")):
+                return -1
+            if x[-1] in valued:
+                i += 1
+        else:
+            return i
+        i += 1
+    return -1
+
+
+def _file_words(seg: sp.Segment) -> List[str]:
+    """The words of a command that may name a file it reads: no search pattern, no inline program, no exclusion."""
+    prog, a = seg.program, seg.args
+    skip = {_pattern_index(prog, a)}
+    out: List[str] = []
+    excluding = False                               # `zip -r a.zip . -x .env b.key`: everything up to the next option
+    for i, tok in enumerate(a):
+        if i in skip:
+            continue
+        if INTERPRETER_RE.match(prog) and _is_code_flag(prog, tok):
+            skip.add(i + 1)                         # judged by _files_read_by_code
+            continue
+        if prog in _EXCLUDE_PROGRAMS:
+            if tok in ("--exclude", "--exclude-dir", "--ignore"):
+                skip.add(i + 1)
+                continue
+            if tok.startswith(("--exclude=", "--exclude-dir=", "--ignore=")):
+                continue
+            if prog == "zip":
+                if tok == "-x":
+                    excluding = True
+                    continue
+                if tok.startswith("-"):
+                    excluding = False
+                if excluding:
+                    continue
+            if prog == "rg" and re.match(r"^(?:--i?glob=|-g)?!", tok):
+                continue
+        if tok.startswith("-") and "=" not in tok:
+            if prog == "curl" and not tok.startswith("--") and "@" in tok:
+                out.append(tok.rsplit("@", 1)[1])   # `-d@.env`
+            continue
+        out.append((tok.split("=", 1)[1] if tok.startswith("-") else tok).lstrip("@"))
+    return out
+
+
+def _git_content_words(seg: sp.Segment) -> List[str]:
+    """Paths whose content a `git show|diff|log -p|...` prints (`HEAD:.env`, `-- .env`); `:!path` leaves one out."""
+    call = sp.git_call(seg)
+    if call is None or call.sub not in GIT_CONTENT_SUBS:
+        return []
+    a = call.args
+    if any(x in ("--stat", "--numstat", "--shortstat", "--name-only", "--name-status", "--summary") for x in a):
+        return []
+    if call.sub == "log" and not any(x in ("--patch", "-u") or re.match(r"^-[a-z]*p", x) for x in a):
+        return []
+    if call.sub == "grep":                          # the operand before `--` is the pattern
+        a = a[a.index("--") + 1:] if "--" in a else []
+    return [x.rsplit(":", 1)[-1] for x in a if not x.startswith(("-", ":!", ":^", ":(exclude"))]
+
+
+def _is_code_flag(prog: str, tok: str) -> bool:
+    if prog.startswith(("python", "pypy")):
+        return tok == "-c"
+    if prog in sp.SHELLS:
+        return False
+    return tok in ("-e", "-E", "-p", "-pe", "-ne", "-r", "--eval", "--print") and not (prog == "node" and tok == "-r") \
+        and not (prog == "perl" and tok == "-p") and not (prog == "ruby" and tok in ("-p", "-r", "-E"))
+
+
+def _inline_code(seg: sp.Segment) -> List[str]:
+    """Programs given on the command line (`python3 -c`, `node -e`, `deno eval`)."""
+    if not INTERPRETER_RE.match(seg.program) or seg.program in sp.SHELLS:
+        return []
+    return [seg.args[i + 1] for i, x in enumerate(seg.args[:-1])
+            if _is_code_flag(seg.program, x) or (seg.program == "deno" and x == "eval")]
+
+
+_CODE_READ_RE = re.compile(
+    r"(?:\b(?:open|openSync|readFile|readFileSync|createReadStream|readTextFile|readTextFileSync|file_get_contents|fopen|readfile)"
+    r"|\b(?:File|IO)\.(?:read|open|readlines|foreach)|\bBun\.file)\s*\(?\s*(?:[\w.]+\(\s*){0,2}[rbu]{0,2}['\"]([^'\"\n]{1,400})['\"]"
+    r"|\bPath\(\s*[rbu]{0,2}['\"]([^'\"\n]{1,400})['\"]\s*\)(?:\.\w+\(\))*\.(?:read_text|read_bytes|open)\b")
+
+
+def _files_read_by_code(code: str) -> List[str]:
+    """Literal paths an inline script opens (`open('.env')`, `readFileSync(".env")`, `Path('.env').read_text()`)."""
+    return [a or b for a, b in _CODE_READ_RE.findall(code[:200000])]
+
+
 def looks_like_token_file(path: Path) -> bool:
     """.npmrc / .yarnrc.yml with auth tokens."""
     try:
@@ -238,8 +395,12 @@ FORMATTERS = {
 def with_cwd(segs: List[sp.Segment], cwd: str) -> List[Tuple[sp.Segment, str]]:
     """Pair each segment with the working directory it runs in (follows `cd`/`pushd` within the command)."""
     out: List[Tuple[sp.Segment, str]] = []
-    cur = cwd
+    where = {(): cwd}                       # one directory per subshell: `(cd /tmp/x && make); touch a` writes ./a
     for seg in segs:
+        scope = seg.scope
+        while scope not in where:
+            scope = scope[:-1]
+        cur = where[scope]
         out.append((seg, cur))
         if seg.program in ("cd", "pushd"):
             args = [x for x in seg.args if not x.startswith("-")]
@@ -247,11 +408,21 @@ def with_cwd(segs: List[sp.Segment], cwd: str) -> List[Tuple[sp.Segment, str]]:
                 cur = str(Path.home()) if seg.program == "cd" else cur
             elif args[0] != "-":
                 cur = str(resolve_path(args[0], cur))
+            where[seg.scope] = cur
+        elif seg.scope not in where:
+            where[seg.scope] = cur          # the subshell starts here, whatever its parent does later
     return out
+
+
+# find tests that pick some files; without one of them `-delete` empties the whole tree
+_FIND_NARROWS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-regex", "-iregex", "-mtime", "-mmin", "-ctime", "-cmin",
+                 "-atime", "-amin", "-size", "-empty"}
 
 
 def _recursive_rm_targets(program: str, args: List[str]) -> Optional[List[str]]:
     name = os.path.basename(program or "").casefold()
+    if name == "find" and "-delete" in args and not any(a in _FIND_NARROWS or a.startswith("-newer") for a in args):
+        return sp.find_roots(args)              # `find src -delete` is `rm -rf src`
     shells = {"bash", "sh", "zsh", "dash"}
     wrappers = {"command", "env", "exec", "find", "nice", "nohup", "sudo", "stdbuf", "time", "xargs"}
     if name in shells:
@@ -301,6 +472,51 @@ def bash_write_targets(seg: sp.Segment, cwd: str) -> List[str]:
     return out
 
 
+# `-i`, `-i.bak`, `-Ei`, `-ni`, `--in-place`: the letters before the `i` are options without a value
+_SED_IN_PLACE_RE = re.compile(r"^(?:-[nErsuzl]*i|--in-place)")
+
+
+def _option_values(args: List[str], letters: str, longs: Tuple[str, ...], valued: str = "") -> List[str]:
+    """Values of short options `letters` (`-o f`, `-of`, `-sSLo f`) and long ones (`--output f`, `--output=f`). `valued`:
+    the other short options that take a value (what follows them in a cluster is that value)."""
+    out: List[str] = []
+    i = 0
+    while i < len(args):
+        x = args[i]
+        i += 1
+        if x == "--":
+            break
+        if x.startswith("--"):
+            name, eq, val = x.partition("=")
+            if name in longs:
+                if eq:
+                    out.append(val)
+                elif i < len(args):
+                    out.append(args[i])
+                    i += 1
+        elif x.startswith("-") and len(x) > 1:
+            for k, ch in enumerate(x[1:], 2):
+                if ch in letters or ch in valued:
+                    val = x[k:]
+                    if not val and i < len(args):
+                        val = args[i]
+                        i += 1
+                    if ch in letters and val:
+                        out.append(val)
+                    break
+    return out
+
+
+def _git_dir(args: List[str]) -> str:
+    """The directory `git -C a -C b ...` runs in, "" without -C."""
+    base, i = "", 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] == "-C" and i + 1 < len(args):
+            base = os.path.join(base, os.path.expanduser(args[i + 1]))
+        i += 2 if args[i] in sp.GIT_GLOBAL_WITH_VALUE else 1
+    return base
+
+
 def raw_write_targets(seg: sp.Segment) -> List[str]:
     """The path words a segment writes, exactly as typed (unresolved; "*" = unknown files under cwd)."""
     targets: List[str] = []
@@ -312,11 +528,11 @@ def raw_write_targets(seg: sp.Segment) -> List[str]:
     pos = sp.positional(a)
     if prog == "tee":
         targets += pos
-    elif prog in ("sed", "gsed") and any(x == "-i" or x.startswith("-i") or x.startswith("--in-place") for x in a):
+    elif prog in ("sed", "gsed") and any(_SED_IN_PLACE_RE.match(x) for x in a):
         uses_e = any(x in ("-e", "--expression", "-f", "--file") for x in a)
         a2 = list(a)
         for i, x in enumerate(a2[:-1]):          # BSD/macOS `sed -i '' …`: the empty backup suffix is not a file
-            if x == "-i" and a2[i + 1] == "":
+            if a2[i + 1] == "" and re.match(r"^-[nErsuzl]*i$", x):
                 del a2[i + 1]
                 break
         files = sp.positional(a2, ("-e", "--expression", "-f", "--file"))
@@ -329,12 +545,31 @@ def raw_write_targets(seg: sp.Segment) -> List[str]:
     elif prog == "mv":
         targets += pos
     elif prog in ("cp", "rsync", "install", "ln", "ditto"):
-        if len(pos) >= 2:
+        into = _option_values(a, "t", ("--target-directory",)) if prog in ("cp", "install", "ln") else []
+        if into:
+            targets += into
+        elif len(pos) >= 2:
             targets.append(pos[-1])
+    elif prog == "find" and "-delete" in a:
+        targets += sp.find_matches(a)
+    elif prog == "curl":
+        targets += _option_values(a, "o", ("--output", "--output-dir"), "AbcCdDeEFHKmPQrtTuUwxXyYz")
+    elif prog == "wget":
+        targets += _option_values(a, "OP", ("--output-document", "--directory-prefix"), "aeiBtTwQUDARIXl")
+    elif prog == "sort":
+        targets += _option_values(a, "o", ("--output",), "kStT")
+    elif prog == "unzip":
+        targets += [a[i + 1] for i, x in enumerate(a[:-1]) if x == "-d"]
+    elif prog in ("tar", "gtar", "bsdtar") and a and (re.match(r"^-?[A-Za-z]*x", a[0]) or
+                                                      any(x in ("--extract", "--get") or re.match(r"^-[A-Za-z]*x", x) for x in a)):
+        targets += _option_values(a, "C", ("--directory",), "fbTX")
     elif prog == "dd":
         targets += [x[3:] for x in a if x.startswith("of=")]
-    elif prog in ("patch",) or (prog == "git" and a[:1] == ["apply"]):
+    elif prog == "patch":
         targets.append("*")
+    elif prog == "git" and _git_verb(a) == "apply":
+        base = _git_dir(a)
+        targets.append(base.rstrip("/") + "/*" if base else "*")
     elif prog in FORMATTERS and FORMATTERS[prog](a):
         files = [p for p in pos if not p.startswith(("format", "check", "fmt"))]
         targets += files or ["*"]
@@ -529,18 +764,38 @@ def secrets_guard(event: Dict[str, Any], cfg: Dict[str, Any], segs: List[sp.Segm
                     and ".example" not in g and last != "*.*" and set(last) != {"*"}:
                 return deny("secrets", f"{msg} Grep glob targets secret files: {g}")
     if tool == "Bash":
+        cmd = (event.get("tool_input") or {}).get("command") or ""
+        if "<<" in cmd:                             # `python3 - <<'PY'`: the body is the program
+            for owners, body in sp.scan_heredocs(cmd)[1]:
+                if any(INTERPRETER_RE.match(o) and o not in sp.SHELLS for o in owners):
+                    for val in _files_read_by_code(body):
+                        if is_secret_word(val, extra, allow):
+                            return deny("secrets", f"{msg} The script reads: {val}")
+        found: List[str] = []
         for seg, scwd in with_cwd(segs, cwd):
             for t in bash_write_targets(seg, scwd):
                 if not t.endswith("/*") and is_secret_path(t, extra, allow):
                     return deny("secrets", f"{msg} Command would write/move/delete: {t}")
+            for op, t in seg.redirects:              # `while read l; do …; done < .env`, `x=$(< .env)`: any reader
+                if op == "<" and is_secret_word(t, extra, allow):
+                    return deny("secrets", f"{msg} Command reads: {t}")
+            for val in _git_content_words(seg):
+                if is_secret_word(val, extra, allow):
+                    return deny("secrets", f"{msg} Command prints: {val}")
+            # `find . -name '.env*' | xargs cat`
+            if found and seg.raw.startswith("xargs ") and seg.program in CONTENT_DUMPERS:
+                for val in found:
+                    if is_secret_word(val, extra, allow):
+                        return deny("secrets", f"{msg} Command touches: {val}")
+            found = sp.find_matches(seg.args) if seg.program == "find" and not sp.find_commands(seg.args) else []
+            for code in _inline_code(seg):
+                for val in _files_read_by_code(code):
+                    if is_secret_word(val, extra, allow):
+                        return deny("secrets", f"{msg} The script reads: {val}")
             if seg.program not in CONTENT_DUMPERS:
                 continue
-            for tok in seg.args + [t for op, t in seg.redirects if op == "<"]:
-                if tok.startswith("-") and "=" not in tok:
-                    continue
-                val = tok.split("=", 1)[1] if tok.startswith("-") else tok
-                val = val.lstrip("@")
-                if is_secret_path(val, extra, allow):
+            for val in _file_words(seg):
+                if is_secret_word(val, extra, allow):
                     return deny("secrets", f"{msg} Command touches: {val}")
                 if (val.endswith(".json") or os.path.basename(val).startswith((".npmrc", ".yarnrc"))) and \
                         sniff(resolve_path(val, scwd)):
@@ -592,13 +847,23 @@ def _git_subkind(call: sp.GitCall, ctx: Optional[Dict[str, Any]] = None) -> Tupl
     """Return (kind, needed_grant). kind: read | needs | forbidden.  needed_grant may be "a|b" (either)."""
     ctx = ctx or {}
     s, a = call.sub, call.args
-    pos = sp.positional(a)
+    if a[:1] == ["--help"]:
+        return "read", None                         # `git push --help` opens the manual
+    if s == "stage":
+        s = "add"                                   # git's own synonym
+    if s == "subtree":
+        return "needs", "push" if a[:1] == ["push"] else "sync"
+    pos = sp.positional(a, ("-o", "--push-option", "--repo", "--receive-pack", "--exec")) if s == "push" else sp.positional(a)
     shorts = sp.short_flags(a)
     hooks_off = any("core.hookspath" in g.lower() for g in call.globals) or any("core.hookspath" in x.lower() for x in a)
 
     if s in ("commit",):
         if "--no-verify" in a or "n" in shorts or hooks_off:
             return "forbidden", None
+        # Not when it is the value of the option before it (`-m --dry-run`) or a path (`-- --dry-run`).
+        at = a.index("--dry-run") if "--dry-run" in a else -1
+        if at >= 0 and "--" not in a[:at] and not (at and a[at - 1].startswith("-")):
+            return "read", None
         if "--amend" in a:
             return "needs", "amend"
         return "needs", "commit"
@@ -610,6 +875,8 @@ def _git_subkind(call: sp.GitCall, ctx: Optional[Dict[str, Any]] = None) -> Tupl
             return "forbidden", None
         forced = any(x.startswith("--force") for x in a) or "f" in shorts or any(p.startswith("+") for p in pos)
         if forced:
+            if "--all" in a or "--branches" in a:
+                return "forbidden", None            # main is one of them
             refspecs = pos[1:] if len(pos) > 1 else []
             if any(PROTECTED_BRANCH_RE.search(p) for p in refspecs):
                 return "forbidden", None
@@ -671,13 +938,15 @@ def _git_subkind(call: sp.GitCall, ctx: Optional[Dict[str, Any]] = None) -> Tupl
         return "needs", "stash|discard"
     if s == "tag":
         listing = (not pos and not any(x in ("-d", "--delete", "-a", "-s", "-f", "-m", "-F", "-u") for x in a)) \
-            or any(x in ("-l", "--list") for x in a)
+            or any(x in ("-l", "--list", "-v", "--verify") for x in a) \
+            or (any(x.split("=", 1)[0] in ("--contains", "--no-contains", "--merged", "--no-merged", "--points-at") for x in a)
+                and not any(x in ("-d", "--delete", "-a", "-s", "-f", "-m", "-F", "-u") for x in a))
         if listing:
             return "read", None
         return "needs", "tag"
     if s in ("worktree", "submodule", "sparse-checkout", "bisect"):
-        if a and a[0] in ("list", "status", "summary"):
-            return "read", None
+        if a[:1] and a[0] in ("list", "status", "summary") or not a:
+            return "read", None                     # without an action they only print
         if s == "submodule" and a[:1] == ["update"] and "--remote" not in a:
             return "read", None
         if s == "bisect" and a[:1] in (["reset"], ["log"], ["view"], ["visualize"]):
@@ -692,6 +961,8 @@ def _git_subkind(call: sp.GitCall, ctx: Optional[Dict[str, Any]] = None) -> Tupl
     if s == "apply":
         return ("needs", "commit") if ("--cached" in a or "--index" in a) else ("read", None)
     if s == "config":
+        if a[:1] and a[0] in ("get", "list"):       # git 2.46+: `git config get user.name`
+            return "read", None
         read_flags = {"--get", "--get-all", "--get-regexp", "--list", "-l", "--show-origin", "--show-scope",
                       "--get-urlmatch", "--name-only", "-z", "--null", "--global", "--local", "--system",
                       "--worktree", "--includes", "--no-includes", "--type", "--bool", "--int", "--path"}
@@ -736,6 +1007,7 @@ GH_READ = {
     "search": None, "browse": None, "auth": None, "status": None, "help": None, "version": None,
     "cache": {"list"}, "ruleset": {"list", "view", "check"}, "extension": {"list"}, "codespace": {"list"},
     "secret": {"list"}, "variable": {"list", "get"}, "project": {"list", "view"}, "org": {"list"},
+    "alias": {"list"}, "config": {"list", "get"}, "ssh-key": {"list"}, "gpg-key": {"list"}, "completion": None,
 }
 
 
@@ -748,6 +1020,8 @@ def _gh_subkind(seg: sp.Segment) -> Tuple[str, Optional[str]]:
         return "read", None
     group = a[0]
     sub = a[1] if len(a) > 1 else ""
+    if a[-1] == "--help" and not any(x.startswith("-") for x in a[:-1]):
+        return "read", None                         # `gh pr create --help`
     if group == "api":
         method = None
         for i, x in enumerate(a):
@@ -757,7 +1031,8 @@ def _gh_subkind(seg: sp.Segment) -> Tuple[str, Optional[str]]:
                 method = x.split("=", 1)[1].upper()
             elif x.startswith("-X") and len(x) > 2:
                 method = x[2:].upper()
-        has_fields = any(x in ("-f", "-F", "--field", "--raw-field", "--input") or x.startswith(("--field=", "--raw-field="))
+        has_fields = any(x in ("-f", "-F", "--field", "--raw-field", "--input") or x.startswith(("--field=", "--raw-field=", "--input="))
+                         or re.match(r"^-[fF].", x)     # `-fbody=x`
                          for x in a)
         if (method in (None, "GET")) and not has_fields:
             return "read", None
@@ -819,10 +1094,20 @@ def _orkestra_office_block(event: Dict[str, Any]):
     return None
 
 
+def _repo_root(path: str) -> str:
+    """The nearest directory with a `.git` at or above `path` ("" when there is none)."""
+    cur = Path(path)
+    for d in [cur, *cur.parents][:40]:
+        if (d / ".git").exists():
+            return os.path.realpath(d)
+    return ""
+
+
 def git_guard(event: Dict[str, Any], segs: List[sp.Segment], grants: Set[str]) -> Decision:
-    ctx = dict(event.get("_git_ctx") or {})
-    ctx.setdefault("bound", bool(event.get("_bound")))
-    for seg in segs:
+    cwd = str(event.get("cwd") or os.getcwd())
+    here = dict(event.get("_git_ctx") or {})
+    here.setdefault("bound", bool(event.get("_bound")))
+    for seg, scwd in with_cwd(segs, cwd):
         if _repo_bootstrap_call(seg):
             if "--yes" in seg.args and not ({"repo_bootstrap", "gh_write"} & set(grants)):
                 return deny("git", f"`{REPO_BOOTSTRAP_TOOL} --yes` creates a private GitHub repo and pushes main: it needs "
@@ -831,12 +1116,17 @@ def git_guard(event: Dict[str, Any], segs: List[sp.Segment], grants: Set[str]) -
             continue
         call = sp.git_call(seg)
         if call is not None:
+            base = _git_dir(seg.args)
+            run_dir = str(resolve_path(base, scwd)) if base else scwd
+            # the hook read the branch facts in the event's directory: another repository gets the strict answer
+            ctx = here if run_dir == cwd or _repo_root(run_dir) == _repo_root(cwd) else {"bound": here["bound"]}
             kind, need = _git_subkind(call, ctx)
             label = f"git {call.sub}".strip()
             if kind != "read" and call.sub in ("commit", "push"):
-                closed = _orkestra_office_block(event)
-                if closed is not None:
-                    return closed
+                for place in {run_dir} if os.path.isabs(base) else {run_dir, cwd}:
+                    closed = _orkestra_office_block(dict(event, cwd=place))
+                    if closed is not None:
+                        return closed
         elif seg.program == "gh":
             kind, need = _gh_subkind(seg)
             label = "gh " + " ".join(seg.args[:2])
@@ -858,6 +1148,9 @@ def git_guard(event: Dict[str, Any], segs: List[sp.Segment], grants: Set[str]) -
 def store_guard(segs: List[sp.Segment]) -> Decision:
     for seg in segs:
         prog, a = seg.program, seg.args
+        if prog in ("eas", "eas-cli"):
+            while a and a[0].startswith("-"):       # `eas --non-interactive submit`
+                a = a[1:]
         if any(x in ("--eas-cloud", "--auto-submit") for x in a):
             return deny("store", "EAS/expo.dev cloud build/submit is forbidden (rule 06-local-store-release-only). "
                                  "Use the project's local build + direct App Store Connect / Play scripts.")
@@ -874,16 +1167,70 @@ def store_guard(segs: List[sp.Segment]) -> Decision:
 
 # ====================================================================== run guards
 
+_PUBLISH_SCRIPT_RE = re.compile(r"^(deploy|release|publish|submit|ship)")
+
+
+def _script_run(prog: str, a: List[str]) -> str:
+    """The package.json script a line runs: `npm --prefix app run -s deploy`, `pnpm -F app deploy`, `yarn workspace app x`."""
+    for words in _subcommand_forms(a):
+        if prog == "yarn" and words[:1] == ["workspace"] and len(words) > 2:
+            words = words[2:]
+        if words[0] in ("run", "run-script"):
+            for rest in _subcommand_forms(words[1:]):
+                if _PUBLISH_SCRIPT_RE.match(rest[0]):
+                    return rest[0]
+        elif prog in ("pnpm", "yarn") and _PUBLISH_SCRIPT_RE.match(words[0]):
+            return words[0]
+    return ""
+
+
+def _subcommand_forms(a: List[str]) -> List[List[str]]:
+    """`a` without its leading global options. Whether an unknown `-x` takes a value is not known here, so both readings
+    are returned (`kubectl -n prod delete …` -> [prod, delete, …] and [delete, …])."""
+    forms: List[List[str]] = []
+    todo, seen = [0], set()
+    while todo and len(seen) < 40:
+        i = todo.pop(0)
+        if i in seen or i >= len(a):
+            continue
+        seen.add(i)
+        if not a[i].startswith("-"):
+            forms.append(a[i:])
+            continue
+        todo.append(i + 1)
+        if "=" not in a[i] and i + 1 < len(a) and not a[i + 1].startswith("-"):
+            todo.append(i + 2)
+    return forms
+
+
+def _wrangler_remote_read(a: List[str]) -> bool:
+    """`wrangler d1|kv|r2 … --remote` that only looks: a list, a get, or one literal `--command` of plain SELECTs."""
+    words = sp.positional(a, ("--command", "--file", "-c", "--config", "-e", "--env"))
+    if a[0] != "d1":
+        return words[1:3] in (["key", "get"], ["key", "list"], ["namespace", "list"], ["object", "get"], ["bucket", "list"],
+                              ["bucket", "info"])
+    if words[1:2] in (["list"], ["info"], ["insights"]) or words[1:3] == ["migrations", "list"]:
+        return True
+    sql = [x.split("=", 1)[1] for x in a if x.startswith("--command=")]
+    sql += [a[i + 1] for i, x in enumerate(a[:-1]) if x == "--command"]
+    if words[1:2] != ["execute"] or len(sql) != 1 or any(x.startswith("--file") for x in a) or re.search(r"[$`]", sql[0]):
+        return False
+    statements = [s.strip() for s in sql[0].split(";") if s.strip()]
+    return bool(statements) and all(re.match(r"select\b", s, re.I) for s in statements)     # `with …` can end in a write
+
+
 DEPLOY_PATTERNS: List[Tuple[str, Any]] = [
-    ("npm", lambda a: a[:1] == ["publish"] or (a[:1] in (["run"], ["run-script"]) and len(a) > 1 and re.match(r"^(deploy|release|publish|submit|ship)", a[1]))),
-    ("pnpm", lambda a: a[:1] in (["publish"], ["deploy"]) or (a[:1] == ["run"] and len(a) > 1 and re.match(r"^(deploy|release|publish|submit|ship)", a[1])) or (a[:1] and re.match(r"^(deploy|release|publish|submit|ship)", a[0]))),
-    ("yarn", lambda a: a[:1] in (["publish"], ["npm"]) or (a[:1] and re.match(r"^(deploy|release|publish|submit|ship)", a[0]))),
-    ("bun", lambda a: a[:1] == ["publish"] or (a[:1] == ["run"] and len(a) > 1 and re.match(r"^(deploy|release|publish|submit|ship)", a[1]))),
+    ("npm", lambda a: a[:1] in (["publish"], ["unpublish"], ["deprecate"]) or a[:2] in (["dist-tag", "add"], ["dist-tag", "rm"])),
+    ("pnpm", lambda a: a[:1] in (["publish"], ["deploy"])),
+    ("yarn", lambda a: a[:1] in (["publish"], ["npm"])),
+    ("bun", lambda a: a[:1] == ["publish"]),
     ("vercel", lambda a: not a or a[0] in ("deploy", "promote", "alias", "rollback", "redeploy", "--prod", "-p", "remove", "rm") or "--prod" in a),
     ("netlify", lambda a: a[:1] in (["deploy"], ["sites:delete"])),
     ("fly", lambda a: a[:1] and a[0] in ("deploy", "launch", "scale", "secrets", "destroy", "apps")),
     ("flyctl", lambda a: a[:1] and a[0] in ("deploy", "launch", "scale", "secrets", "destroy", "apps")),
-    ("wrangler", lambda a: a[:1] and a[0] in ("deploy", "publish", "secret", "delete", "rollback")),
+    ("wrangler", lambda a: a[:1] and (a[0] in ("deploy", "publish", "secret", "delete", "rollback")
+                                      or (a[0] in ("pages", "versions", "triggers") and "deploy" in a[1:3])
+                                      or (a[0] in ("d1", "kv", "r2") and "--remote" in a and not _wrangler_remote_read(a)))),
     ("firebase", lambda a: a[:1] and a[0] in ("deploy", "hosting:disable", "functions:delete")),
     ("gcloud", lambda a: "deploy" in a or "delete" in a),
     ("aws", lambda a: any(x in a for x in ("deploy", "sync", "update-function-code", "update-service", "put-object", "delete-stack", "rm", "cp", "mv"))),
@@ -896,7 +1243,15 @@ DEPLOY_PATTERNS: List[Tuple[str, Any]] = [
     ("pulumi", lambda a: a[:1] and a[0] in ("up", "destroy", "import")),
     ("kubectl", lambda a: a[:1] and a[0] in ("apply", "delete", "create", "replace", "patch", "rollout", "scale", "set", "edit", "drain", "cordon")),
     ("helm", lambda a: a[:1] and a[0] in ("install", "upgrade", "uninstall", "rollback", "delete")),
-    ("docker", lambda a: a[:1] == ["push"] or a[:2] == ["image", "push"] or "-H" in a or "--host" in a),
+    ("docker", lambda a: a[:1] == ["push"] or a[:2] in (["image", "push"], ["stack", "deploy"]) or "-H" in a or "--host" in a
+     or (a[:1] == ["compose"] and "push" in sp.positional(a, ("-f", "--file", "-p", "--project-name", "--profile")))
+     or (a[:1] in (["build"], ["buildx"]) and "--push" in a)),
+    ("podman", lambda a: a[:1] == ["push"]),
+    ("twine", lambda a: a[:1] == ["upload"]),
+    ("cargo", lambda a: a[:1] in (["publish"], ["yank"]) and "--dry-run" not in a),
+    ("gem", lambda a: a[:1] in (["push"], ["yank"])),
+    ("poetry", lambda a: a[:1] == ["publish"] and "--dry-run" not in a),
+    ("uv", lambda a: a[:1] == ["publish"] and "--dry-run" not in a),
     ("heroku", lambda a: bool(a) and not a[0].startswith(("logs", "apps:info", "config:get"))),
     ("railway", lambda a: a[:1] and a[0] in ("up", "deploy", "down", "delete")),
     ("shopify", lambda a: (a[:2] in (["app", "deploy"], ["app", "release"])) or (a[:2] in (["theme", "push"], ["theme", "publish"]))),
@@ -910,8 +1265,33 @@ DEPLOY_PATTERNS: List[Tuple[str, Any]] = [
     ("rsync", lambda a: any(re.match(r"^[^/\s]+@?[^/\s]*:", x) for x in sp.positional(a))),
     ("sftp", lambda a: True),
     ("lftp", lambda a: True),
-    ("make", lambda a: bool(a) and bool(re.match(r"^(deploy|release|publish|submit|ship)", a[0]))),
+    ("make", lambda a: any(_PUBLISH_SCRIPT_RE.match(x) and "=" not in x for x in sp.positional(a, ("-C", "-f", "-I", "-o", "-W")))),
 ]
+for _name in ("just", "task"):
+    DEPLOY_PATTERNS.append((_name, lambda a: any(_PUBLISH_SCRIPT_RE.match(x) and "=" not in x for x in sp.positional(a))))
+DEPLOY_PATTERNS += [
+    ("ntl", lambda a: a[:1] == ["deploy"]),
+    ("sst", lambda a: a[:1] in (["deploy"], ["remove"])),
+    ("az", lambda a: "deploy" in a or "delete" in a or a[:2] == ["webapp", "up"]),
+]
+# `./deploy.sh`, `bash scripts/deploy-prod.sh`, `node scripts/publish.mjs`
+_DEPLOY_FILE_RE = re.compile(r"^(?:deploy|publish|release|submit|ship)(?:[-_](?:prod|production|staging|live|all|web|site|app|store))?"
+                             r"\.(?:sh|bash|zsh|[cm]?[jt]s|py|rb)$")
+
+
+def _runs_deploy_file(seg: sp.Segment) -> bool:
+    if any(x in ("--dry-run", "--help", "-h", "--check") for x in seg.args):
+        return False
+    if _DEPLOY_FILE_RE.match(seg.program):
+        return True
+    if not INTERPRETER_RE.match(seg.program) or (seg.program in sp.SHELLS and "-n" in seg.args):
+        return False
+    rest = _skip_interpreter_flags(seg.args)
+    return bool(rest) and bool(_DEPLOY_FILE_RE.match(os.path.basename(rest[0])))
+
+
+# read on the whole argument list; the others on what follows the global options (`terraform -chdir=infra apply`)
+_WHOLE_LINE_DEPLOYS = {"vercel", "gcloud", "aws", "fastlane", "ssh", "scp", "rsync", "sftp", "lftp", "make", "just", "task"}
 
 
 # Words that make a remote action impossible to undo (deleted resources, dropped data, a schema push that may drop
@@ -924,7 +1304,7 @@ SCHEMA_PUSH = {"prisma": (["db", "push"], ["db", "execute"]), "supabase": (["db"
 
 
 def remote_destructive(prog: str, args: List[str]) -> bool:
-    if any(args[:len(p)] == p for p in SCHEMA_PUSH.get(prog, ())):
+    if any(words[:len(p)] == p for words in _subcommand_forms(args) for p in SCHEMA_PUSH.get(prog, ())):
         return True
     words = {w for a in args for w in re.split(r"[^a-z0-9]+", a.lower()) if w}
     return bool(words & REMOTE_DESTRUCTIVE_WORDS)
@@ -934,10 +1314,19 @@ def deploy_guard(segs: List[sp.Segment], grants: Iterable[str] = ()) -> Decision
     """`deploy` in the grants (an explicit user request, or an owner command) lets a publish run. A destructive one never does."""
     may_deploy = "deploy" in set(grants)
     for seg in segs:
+        if INTERPRETER_RE.match(seg.program) and seg.args[:1] == ["-m"] and seg.args[1:2] == ["twine"]:
+            seg = sp.Segment(program="twine", args=seg.args[2:], raw=seg.raw)
+        if not may_deploy and _runs_deploy_file(seg):
+            return deny("deploy", f"`{seg.program} {' '.join(seg.args[:2])}` runs a deploy script. Orkestra never runs these "
+                                  f"during a run. Finish the run, then tell the user the exact command to run.")
         for prog, pred in DEPLOY_PATTERNS:
             if seg.program == prog:
                 try:
                     hit = bool(pred(seg.args))
+                    if not hit and prog not in _WHOLE_LINE_DEPLOYS:
+                        hit = any(pred(words) for words in _subcommand_forms(seg.args))
+                    if not hit and prog in ("npm", "pnpm", "yarn", "bun"):
+                        hit = bool(_script_run(prog, seg.args))
                 except Exception:
                     hit = False
                 if hit and may_deploy:
@@ -953,24 +1342,45 @@ def deploy_guard(segs: List[sp.Segment], grants: Iterable[str] = ()) -> Decision
     return ALLOW
 
 
+def _skip_interpreter_options(a: List[str]) -> List[str]:
+    """`python3 -u -m pip …` -> `-m pip …`."""
+    k = 0
+    while k < len(a) and a[k].startswith("-") and a[k] not in ("-m", "-c", "-"):
+        k += 2 if a[k] in ("-X", "-W") else 1
+    return a[k:]
+
+
 def _install_packages(seg: sp.Segment) -> Optional[Tuple[str, List[str]]]:
     p, a = seg.program, seg.args
+    if re.match(r"^(?:python|pip)[\d.]+$", p):
+        p = p.rstrip("0123456789.")                 # python3.12, pip3.12
+    if p == "python":
+        a = _skip_interpreter_options(a)
+    elif p == "yarn" and a[:1] == ["workspace"]:
+        a = a[2:]
+    elif a and a[0].startswith("-") and p != "pip":
+        # `npm --prefix app i x`, `pnpm --filter app add x`: the subcommand after the global options
+        for words in _subcommand_forms(a):
+            hit = _install_packages(sp.Segment(program=p, args=words))
+            if hit:
+                return hit
+        return None
     vf = ("--registry", "--prefix", "-C", "--dir", "--filter", "-w", "--workspace", "--save-prefix", "--tag",
           "-i", "--index-url", "--extra-index-url", "-c", "--constraint", "--target", "-t", "--python", "-p",
           "--group", "-G", "--optional", "--extra", "--source", "--version", "-v", "--framework", "-f")
-    if p in ("npm", "cnpm") and a[:1] and a[0] in ("i", "install", "add", "isntall", "in"):
+    if p in ("npm", "cnpm") and a[:1] and a[0] in ("i", "install", "add", "isntall", "in", "ins", "inst", "insta", "instal"):
         return "npm", sp.positional(a[1:], vf)
     if p == "pnpm" and a[:1] and a[0] in ("add", "install", "i"):
         return "pnpm", sp.positional(a[1:], vf)
     if p == "yarn" and a[:1] and a[0] in ("add",):
         return "yarn", sp.positional(a[1:], vf)
-    if p == "bun" and a[:1] and a[0] in ("add", "install", "i"):
+    if p == "bun" and a[:1] and a[0] in ("add", "a", "install", "i"):
         return "bun", sp.positional(a[1:], vf)
     if p == "expo" and a[:1] == ["install"]:
         return "expo", sp.positional(a[1:], vf)
-    if p in ("pip", "pip3") and a[:1] == ["install"]:
+    if p == "pip" and a[:1] == ["install"]:
         return "pip", _pip_pkgs(a[1:])
-    if p in ("python", "python3") and a[:3] == ["-m", "pip", "install"]:
+    if p == "python" and a[:3] == ["-m", "pip", "install"]:
         return "pip", _pip_pkgs(a[3:])
     if p == "uv" and a[:1] == ["add"]:
         return "uv", sp.positional(a[1:], vf)
@@ -1083,7 +1493,7 @@ def wait_guard(event: Dict[str, Any], binding: Dict[str, Any], segs: List[sp.Seg
     if st.get("status") != "active" or is_headless(st):
         return ALLOW                                # `claude -p` ends with its turn: there the old behaviour stays
     raw = ((event.get("tool_input") or {}).get("command") or "")[:WAIT_SCAN_CHARS]
-    stripped = sp._strip_heredocs(raw)
+    stripped = sp._strip_heredocs((event.get("tool_input") or {}).get("command") or "")[:WAIT_SCAN_CHARS]
     cwd = (event.get("cwd") or "") + "/"
     sleeps = [_sleep_seconds(s) for s in segs]
     python = bool(re.search(r"\bpython3?\b", stripped))
@@ -1507,7 +1917,7 @@ def _writes(seg: sp.Segment) -> bool:
         return any(x.startswith("--in-place") or re.match(r"^-[a-zA-Z]*i", x) for x in a)
     if prog == "perl":
         return any(re.match(r"^-\w*i", x) for x in a)
-    if prog == "git" and a[:1] == ["apply"]:
+    if prog == "git" and _git_verb(a) == "apply":
         return True
     if prog in ("cargo", "go", "dart", "flutter"):
         return bool({"fmt", "format"} & set(a[:1]))
@@ -1858,6 +2268,8 @@ def expand_cli_commands(segs: List[sp.Segment]) -> List[sp.Segment]:
             out.append(sp.Segment(program=TOO_DEEP))
             continue
         inner = sp.segments(_shlex.join(rest) if len(rest) > 1 else rest[0])
+        for s in inner:                             # a child process: its `cd` is its own
+            s.scope = (*seg.scope, -len(out), *s.scope)
         out.extend(inner)
         todo.extend((s, depth + 1) for s in inner if s.program == "orkestra")   # `evidence a orkestra evidence b …`
     return out

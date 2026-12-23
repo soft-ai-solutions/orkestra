@@ -470,7 +470,7 @@ class TestVariableWriteTargets(FlowBase):
         self.assertTrue(self.denied(self.bash("cp calc.py $DEST/b.py; DEST=build")))
 
     def test_without_a_run_nothing_changes(self):
-        out = subprocess.run([sys.executable, str(DISPATCH), "PreToolUse"], capture_output=True, text=True,
+        out = subprocess.run([sys.executable, str(DISPATCH), "PreToolUse"], capture_output=True, text=True, encoding="utf-8",
                              input=json.dumps({"session_id": "nobody", "tool_name": "Bash", "cwd": str(self.proj),
                                                "tool_input": {"command": "cp calc.py $DEST/b.py"}})).stdout
         self.assertEqual(out.strip(), "")

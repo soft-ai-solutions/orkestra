@@ -9,6 +9,7 @@ library functions the CLI itself uses (`clear`, `doctor`).
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -102,7 +103,7 @@ def service_status() -> Dict[str, Any]:
         with _OPENER.open(urllib.request.Request(f"http://127.0.0.1:{port}/health"), timeout=HEALTH_TIMEOUT) as resp:
             body = json.loads(resp.read() or b"{}")
             out["running"] = bool(isinstance(body, dict) and body.get("ok"))
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, ValueError, http.client.HTTPException):     # HTTPException: something that does not speak HTTP
         pass
     return out
 
@@ -129,7 +130,7 @@ def _call(method: str, path: str, body: Optional[Dict[str, Any]] = None, lang: s
             said = {}
         detail = str(said.get("error") or exc.reason or "") if isinstance(said, dict) else ""
         raise ConsoleError("service_refused", detail=detail, status=409 if exc.code == 409 else 400)
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, ValueError, http.client.HTTPException):
         raise ConsoleError("service_down", status=503)
     if not isinstance(data, dict):
         raise ConsoleError("service_refused", detail="unexpected answer", status=502)
@@ -214,7 +215,7 @@ def start_service() -> Dict[str, Any]:
     env = {k: v for k, v in os.environ.items() if k not in _AGENT_ENV}
     if not status["configured"]:
         # `init` writes the token file (0600) and prints the token: the output is dropped, the page never sees it
-        cp = subprocess.run([sys.executable, str(script), "init"], capture_output=True, text=True, timeout=30, env=env,
+        cp = subprocess.run([sys.executable, str(script), "init"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, env=env,
                             cwd=str(script.parent))
         if cp.returncode != 0 or not _secret().get("token"):
             raise ConsoleError("service_setup_failed", status=500)
@@ -258,16 +259,18 @@ def all_jobs() -> List[Dict[str, Any]]:
             key = str(f)
             seen.add(key)
             try:
-                stamp = f.stat().st_mtime_ns
+                stt = f.stat()
             except OSError:
                 continue
+            stamp = stt.st_mtime_ns
             hit = _job_cache.get(key)
             if hit and hit[0] == stamp:
                 out.append(hit[1])
                 continue
             data = read_json(f)
             if isinstance(data, dict) and _JOB_RE.match(str(data.get("id") or "")):
-                _job_cache[key] = (stamp, data)
+                if i18n.settled(stt):
+                    _job_cache[key] = (stamp, data)
                 out.append(data)
         for key in [k for k in _job_cache if k not in seen]:
             del _job_cache[key]

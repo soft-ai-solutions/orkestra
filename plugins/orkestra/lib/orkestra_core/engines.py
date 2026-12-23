@@ -150,7 +150,7 @@ def new_session(engine: str, bin_path: str, cwd: str) -> str:
     if normalize(engine) in ("claude", "copilot"):
         return str(uuid.uuid4())
     try:
-        cp = subprocess.run([bin_path, "create-chat"], cwd=cwd, capture_output=True, text=True, timeout=60,
+        cp = subprocess.run([bin_path, "create-chat"], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                             stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
         raise EngineError(f"cursor: `{bin_path} create-chat` failed: {exc}")
@@ -483,10 +483,12 @@ def copilot_hooks_active(plugin_dir: str) -> bool:
     candidates = (root / "com.github.copilot" / "hooks" / "hooks.json", root / "hooks" / "hooks.json")
     for path in candidates:
         try:
-            hooks = json.loads(path.read_text(encoding="utf-8")).get("hooks") or {}
+            hooks = json.loads(path.read_text(encoding="utf-8-sig")).get("hooks") or {}
         except (OSError, ValueError, AttributeError):
             continue
-        if all(any("copilot_hook.py" in json.dumps(entry) for entry in hooks.get(event, []))
+        if not isinstance(hooks, dict):
+            continue
+        if all(any("copilot_hook.py" in json.dumps(entry) for entry in hooks.get(event) or [])
                for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse")):
             return True
     return False
@@ -755,6 +757,14 @@ def driver_prompt(engine: str, session_id: str, prompt: str, cwd: str) -> Option
 
 
 
+def patch_paths(text: str) -> List[str]:
+    """Every file a patch text (apply_patch envelope or unified diff) writes, a rename's target included."""
+    found = re.findall(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$", text or "", re.M)
+    found += re.findall(r"^(?:\+\+\+|---) (?:[ab]/)?(\S+)", text or "", re.M)
+    found += re.findall(r"^(?:rename|copy) to (.+?)\s*$", text or "", re.M)
+    return [p for p in dict.fromkeys(found) if p and p != "/dev/null"]
+
+
 def agent_type_from_cursor(subagent_type: str) -> str:
     """Cursor subagent name → the agent type the guards know (`orkestra-reviewer` → `orkestra:reviewer`)."""
     s = (subagent_type or "").strip()
@@ -768,6 +778,9 @@ def parse_result(stdout: str) -> Dict[str, Any]:
     text = (stdout or "").strip()
     try:
         data = json.loads(text)
+        if isinstance(data, list):                  # `--verbose` prints every message in one array, the result last
+            rows = [x for x in data if isinstance(x, dict)]
+            data = next((x for x in reversed(rows) if x.get("type") == "result" or "result" in x), {})
         return data if isinstance(data, dict) else {}
     except ValueError:
         pass

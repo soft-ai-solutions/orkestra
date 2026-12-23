@@ -18,6 +18,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import re
 import shutil
 import socket
@@ -630,7 +631,7 @@ class TestTurnMessages(Sandbox):
                            ("tr", "(Bridge yeniden başladı; işi sürdürmek için bir mesaj yaz.)")):
             self.speak(code)
             self.job(status="running")
-            with mock.patch.object(B, "ThreadingHTTPServer", side_effect=RuntimeError("stop here")):
+            with mock.patch.object(B, "make_server", side_effect=RuntimeError("stop here")):
                 with self.assertRaises(RuntimeError):
                     B.serve(dict(self.cfg, token="t"))
             saved = B.load_job("aaaa11112222")
@@ -724,9 +725,9 @@ class TestCliOutput(Sandbox):
                 self.speak(code)
                 rc, _ = self.capture(B.launchd)
             self.assertEqual(rc, 0)
-            text = (fake_home / "Library" / "LaunchAgents" / "com.orkestra.bridge.plist").read_text(encoding="utf-8")
-            self.assertIn(f"<key>LANG</key><string>{locale}</string>", text)
-            self.assertIn("<key>PATH</key>", text)
+            plist = plistlib.loads((fake_home / "Library/LaunchAgents/com.orkestra.bridge.plist").read_bytes())
+            self.assertEqual(plist["EnvironmentVariables"]["LANG"], locale)
+            self.assertTrue(plist["EnvironmentVariables"]["PATH"])
 
     def test_cancel_interrupts_with_a_signal_where_there_is_one_and_terminates_on_windows(self):
         proc = mock.Mock()
@@ -1014,7 +1015,7 @@ class LiveBridge:
         if token:
             req.add_header("Authorization", f"Bearer {self.token}")
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 payload = r.read()
                 return r.status, (payload.decode("utf-8") if raw else json.loads(payload or b"{}"))
         except urllib.error.HTTPError as e:

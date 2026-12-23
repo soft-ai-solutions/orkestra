@@ -22,7 +22,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.9", "3.14"]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.python == '3.9' && matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}    # newer Ubuntu images have no Python 3.9
     timeout-minutes: 60
     defaults:
       run:
@@ -34,10 +34,12 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: git identity for the test repositories
         run: git config --global user.email ci@example.com && git config --global user.name ci && git config --global init.defaultBranch main
+      # One process per module: a module that hangs is named, with the line it hangs on, and the others still report.
       - name: plugin tests
-        run: cd plugins/orkestra/tests && python -m unittest discover -s . -q
+        run: python plugins/orkestra/tests/run_modules.py
       - name: bridge tests
-        run: cd bridge/tests && python -m unittest discover -s . -q
+        if: ${{ !cancelled() }}
+        run: python plugins/orkestra/tests/run_modules.py bridge/tests
         # OpenClaw stays on ubuntu/macos only (see openclaw job below).
 
   # Fast check that the CLI starts on the middle Python versions and on Windows (no full suite there).
@@ -82,7 +84,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.9", "3.14"]
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}    # newer Ubuntu images have no Python 3.9
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -122,7 +124,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.9", "3.13"]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.python == '3.9' && matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}    # newer Ubuntu images have no Python 3.9
     timeout-minutes: 15
     defaults:
       run:

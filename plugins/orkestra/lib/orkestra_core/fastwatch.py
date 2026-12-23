@@ -578,7 +578,7 @@ class _Run:
         self.recheck_at = 0.0
         self.findings: List[Dict[str, Any]] = []
         self.hints: List[float] = []
-        self.probe: Dict[str, float] = {}
+        self.probe: Dict[str, Any] = {}
         self.sessions: List[Dict[str, Any]] = []
 
     @property
@@ -794,7 +794,7 @@ class Watcher:
         except OSError:
             self.runs.pop(rc.key, None)
             return
-        sig = (stt.st_mtime_ns, stt.st_size)
+        sig = (stt.st_mtime_ns, stt.st_size, stt.st_ino)      # replaced on every save: the inode tells two quick ones apart
         if sig != rc.st_sig:
             st = read_json(Path(rc.p_state))
             if not isinstance(st, dict) or st.get("status") not in ST.OPEN_STATUSES:
@@ -812,7 +812,7 @@ class Watcher:
             rc.act_sig, rc.changed, rc.rows_changed = asig, True, True
         try:
             gst = os.stat(rc.p_agents)
-            gsig = (gst.st_mtime_ns, gst.st_size)
+            gsig = (gst.st_mtime_ns, gst.st_size, gst.st_ino)
         except OSError:
             gsig = None
         if gsig != rc.agents_sig:
@@ -833,13 +833,7 @@ class Watcher:
             data, rc.offset = _read_tail(path, rc.offset)
         except OSError:
             return
-        for line in data.decode("utf-8", "ignore").splitlines():
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(row, dict):
-                rc.rows.append(row)
+        rc.rows.extend(A.parse_rows(data.decode("utf-8", "ignore")))
         if len(rc.rows) > 1500:
             del rc.rows[:-1500]
 
@@ -877,11 +871,13 @@ class Watcher:
             c.hint(now + PROBE_GAP)
             return
         if now - rc.probe["at"] < PROBE_GAP:
-            c.probe_pending = True
+            # between two samples the last verdict stands: dropping it would end the incident and announce it again
+            c.proc_alive = rc.probe.get("alive")
+            c.probe_pending = c.proc_alive is None
             c.hint(rc.probe["at"] + PROBE_GAP)
             return
         c.proc_alive = cpu > first + 0.01
-        rc.probe = {"cpu": cpu, "at": now}
+        rc.probe = {"cpu": cpu, "at": now, "alive": c.proc_alive}
 
     def _heal(self, rc: _Run, c: RunCtx, now: float) -> None:
         for s in (stale_commands(rc.rows) if rc.rows_changed else []):
@@ -970,7 +966,9 @@ class Watcher:
         book = read_json(W._state_path(), default={}) or {}
         rec = (book.get("resumes") or {}).get(rc.key) or {"count": 0, "last": 0}
         first = RETRY_DELAYS[0] if f["kind"] == "stop_failure" else 0.0
-        cap = int(wd.get("max_auto_resumes") or 3)
+        cap = W.resume_cap(wd)
+        if cap <= 0:
+            return
         if int(rec.get("count") or 0) >= cap:
             # the ladder is spent: block the run so the dashboard asks for a human instead of showing it running
             if rc.st.get("status") == "active" and not (rec.get("pid") and self.alive(

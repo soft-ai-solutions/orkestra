@@ -191,8 +191,8 @@ bash ./install.sh --uninstall           # macOS and Linux; add --purge to delete
 python install.py --uninstall --dry-run # any system: print what would be removed first
 ```
 
-Uninstall removes the Claude Code plugin and marketplace, the Cursor and Copilot hook entries, the PATH shim and the
-macOS bridge LaunchAgent. It leaves the MCP servers `install.sh` added alone (remove them with `claude mcp remove <name>`).
+Uninstall removes the Claude Code plugin and marketplace, the Cursor and Copilot hook entries, the Pi skills and
+extension, the PATH shim and the macOS bridge LaunchAgent. It leaves the MCP servers `install.sh` added alone (remove them with `claude mcp remove <name>`).
 `--purge` deletes the Orkestra home (settings, run history, bridge token) only after you confirm or pass `--yes`. The
 `.orkestra/` folders inside your projects are never touched. A `hooks.json` that no longer parses stops the uninstall
 with exit code 1 and changes nothing: fix the file and run it again.

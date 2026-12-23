@@ -962,22 +962,21 @@ def cmd_watchdog(a: argparse.Namespace) -> int:
     if a.launchd and sys.platform != "darwin":
         raise OrkestraError(i18n.t("cli.launchd_macos_only"))        # a LaunchAgent means nothing on Linux or Windows
     if a.launchd:
+        import plistlib
         plist = Path("~/Library/LaunchAgents/com.orkestra.watchdog.plist").expanduser()
         plist.parent.mkdir(parents=True, exist_ok=True)
         path_env = os.environ.get("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
         logs = paths.logs_dir()
         logs.mkdir(parents=True, exist_ok=True)
-        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>com.orkestra.watchdog</string>
-  <key>ProgramArguments</key><array><string>{sys.executable}</string><string>{PLUGIN_ROOT / 'bin' / 'orkestra'}</string><string>watchdog</string><string>--quiet</string></array>
-  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{path_env}</string><key>LANG</key><string>{i18n.job_locale()}</string></dict>
-  <key>StartInterval</key><integer>60</integer><key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>{logs}/watchdog.out</string>
-  <key>StandardErrorPath</key><string>{logs}/watchdog.err</string>
-</dict></plist>
-""")
+        plist.write_bytes(plistlib.dumps({           # escapes paths that hold & or <
+            "Label": "com.orkestra.watchdog",
+            "ProgramArguments": [sys.executable, str(PLUGIN_ROOT / "bin" / "orkestra"), "watchdog", "--quiet"],
+            "EnvironmentVariables": {"PATH": path_env, "LANG": i18n.job_locale()},
+            "StartInterval": 60,
+            "RunAtLoad": True,
+            "StandardOutPath": f"{logs}/watchdog.out",
+            "StandardErrorPath": f"{logs}/watchdog.err",
+        }, sort_keys=False))
         _out(i18n.t("cli.watchdog_launchd_wrote", plist=plist))
         return 0
     if a.loop or a.daemon or a.status:
@@ -1162,7 +1161,7 @@ def cmd_changes(a: argparse.Namespace) -> int:
     project = _resolve_project(a.project)
     assert project is not None
     rid = _run_id(project, a.run)
-    items = S.changed_files(project, paths.run_dir(project, rid))
+    items = S.changed_files(project, paths.run_dir(project, rid), strict=True)
     if a.json:
         _out(json.dumps(items, indent=2))
     else:
@@ -1182,7 +1181,7 @@ def cmd_diff(a: argparse.Namespace) -> int:
     project = _resolve_project(a.project)
     assert project is not None
     rid = _run_id(project, a.run)
-    items = S.changed_files(project, paths.run_dir(project, rid))
+    items = S.changed_files(project, paths.run_dir(project, rid), strict=True)
     mods = [it["path"] for it in items if it["change"] != "created"]
     created = [it["path"] for it in items if it["change"] == "created"]
     if S.is_git_repo(project) and mods:
@@ -1406,6 +1405,10 @@ def cmd_run(a: argparse.Namespace) -> int:
         engine = EN.normalize(a.engine, EN.default_engine(cfg))
     except EN.EngineError as exc:
         raise OrkestraError(str(exc))
+    copilot_flags = {"model": getattr(a, "model", None), "reasoning_effort": getattr(a, "effort", None),
+                     "context": getattr(a, "context", None), "allow_all": getattr(a, "allow_all", None)}
+    if engine != "copilot" and any(v is not None for v in copilot_flags.values()):
+        raise OrkestraError(i18n.t("cli.run_copilot_flags_only"))
     binary = EN.binary(engine, cfg)
     if not binary:
         raise OrkestraError(f"{engine} CLI not found on PATH" + (" (Cursor CLI: https://cursor.com/cli)" if engine == "cursor" else ""))
@@ -1414,10 +1417,6 @@ def cmd_run(a: argparse.Namespace) -> int:
         if not CK.hooks_active(project):            # without them the agent would run unguarded
             raise OrkestraError("orkestra's hooks are not installed for Cursor — run `orkestra cursor install` once "
                                 "(it keeps your own ~/.cursor/hooks.json entries), then try again.")
-    copilot_flags = {"model": getattr(a, "model", None), "reasoning_effort": getattr(a, "effort", None),
-                     "context": getattr(a, "context", None), "allow_all": getattr(a, "allow_all", None)}
-    if engine != "copilot" and any(v is not None for v in copilot_flags.values()):
-        raise OrkestraError(i18n.t("cli.run_copilot_flags_only"))
     plugin_dir = ""
     if engine == "copilot":
         plugin_dir = EN.copilot_plugin_dir(cfg)

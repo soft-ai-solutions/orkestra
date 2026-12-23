@@ -292,6 +292,23 @@ function engineLabel(id) {
   return hasMessage(`engine.${id}`) ? t(`engine.${id}`) : t("engine.claude");
 }
 
+/** Puts `cards` into `list` in this order and drops every other child. A card that is already in its place is not touched:
+ * inserting it again (every poll did) takes the focus out of the reply box and resets the scroll position of the phases. */
+function placeCards(list, cards) {
+  const keep = new Set(cards);
+  for (const child of [...list.children]) {
+    if (!keep.has(child)) child.remove();
+  }
+  cards.forEach((card, index) => {
+    const current = list.children[index] || null;
+    if (current !== card) list.insertBefore(card, current);
+  });
+}
+
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;  // a live region reads out every rewrite, a same-text one too
+}
+
 function makeJobCard(job) {
   const card = document.createElement("article");
   card.className = "job-card";
@@ -358,6 +375,11 @@ function renderConversation(card, job) {
     messages.push({ role: "agent", text: lastMessage });
     card.dataset.lastAgentMessage = lastMessage;
   }
+  state.messages.set(job.id, messages.slice(-30));
+  const log = card.querySelector(".chat-log");
+  const signature = JSON.stringify([state.lang, messages.slice(-30)]);
+  if (log.dataset.signature === signature) return;     // nothing new: do not read the conversation out again
+  log.dataset.signature = signature;
   const content = document.createDocumentFragment();
   for (const item of messages.slice(-30)) {
     const bubble = document.createElement("div");
@@ -369,10 +391,8 @@ function renderConversation(card, job) {
     bubble.append(label, text);
     content.append(bubble);
   }
-  const log = card.querySelector(".chat-log");
   log.replaceChildren(content);
   log.hidden = messages.length === 0;
-  state.messages.set(job.id, messages.slice(-30));
 }
 
 function updateJobCard(card, job) {
@@ -380,7 +400,7 @@ function updateJobCard(card, job) {
   const status = hasMessage(`jobstatus.${job.status}`) ? t(`jobstatus.${job.status}`) : job.status || t("status.unknown");
   card.querySelector(".job-project").textContent = job.project || t("job.project");
   const badge = card.querySelector(".job-status");
-  badge.textContent = status;
+  setText(badge, status);
   badge.className = `job-status ${statusClass(job.status)}`;
   const run = job.run_id ? t("job.meta_run", { run: job.run_id }) : "";
   card.querySelector(".job-meta").textContent = t("job.meta", {
@@ -398,7 +418,6 @@ function renderJobs(jobs) {
   const list = $("jobs-list");
   const recent = (jobs || []).slice(-12).reverse();
   const existing = new Map([...list.querySelectorAll(".job-card")].map((card) => [card.dataset.jobId, card]));
-  const keep = new Set();
   if (recent.length === 0) {
     list.replaceChildren();
     const empty = document.createElement("div");
@@ -407,17 +426,15 @@ function renderJobs(jobs) {
     list.append(empty);
     return;
   }
+  const cards = [];
   for (const job of recent) {
     if (!job || !job.id) continue;
-    keep.add(job.id);
     const card = existing.get(job.id) || makeJobCard(job);
     updateJobCard(card, job);
-    list.append(card);
-  }
-  for (const [id, card] of existing) {
-    if (!keep.has(id)) card.remove();
+    cards.push(card);
   }
   for (const stale of list.querySelectorAll(":scope > .empty-state")) stale.remove();
+  placeCards(list, cards);
 }
 
 function flowElement(tag, className, text) {
@@ -715,7 +732,6 @@ function renderFlows(runs) {
 
   const list = $("flows-list");
   const existing = new Map([...list.querySelectorAll(".flow-card")].map((card) => [card.dataset.runId, card]));
-  const retained = new Set();
   if (!visible.length) {
     list.replaceChildren();
     const empty = flowElement("div", "empty-state flow-empty");
@@ -728,13 +744,15 @@ function renderFlows(runs) {
     return;
   }
 
+  const cards = [];
+  const scrolled = [];
   for (const run of visible) {
-    const runId = String(run.run_id || `${run.project_name || "run"}-${run.updated || ""}`);
-    retained.add(runId);
+    // run ids count per project (001-fix-login exists in many): the project belongs to the key
+    const runId = JSON.stringify([run.project || run.project_name || "", run.run_id || run.updated || ""]);
     const previous = existing.get(runId);
     const signature = flowSignature(run);
     if (previous && previous.dataset.signature === signature) {
-      list.append(previous);
+      cards.push(previous);
       continue;
     }
     const card = buildFlowCard(run);
@@ -743,16 +761,17 @@ function renderFlows(runs) {
     if (previous) {
       const oldScroll = previous.querySelector(".flow-stage-scroll");
       const newScroll = card.querySelector(".flow-stage-scroll");
-      if (oldScroll && newScroll) newScroll.scrollLeft = oldScroll.scrollLeft;
-      previous.replaceWith(card);
-    } else {
-      list.append(card);
+      if (oldScroll && newScroll) {
+        scrolled.push({ node: newScroll, left: oldScroll.scrollLeft, focused: document.activeElement === oldScroll });
+      }
     }
+    cards.push(card);
   }
-  for (const [runId, card] of existing) {
-    if (!retained.has(runId)) card.remove();
+  placeCards(list, cards);
+  for (const { node, left, focused } of scrolled) {      // only an element that is in the page can scroll or take the focus
+    node.scrollLeft = left;
+    if (focused) node.focus({ preventScroll: true });
   }
-  for (const stale of list.querySelectorAll(":scope > .flow-empty")) stale.remove();
 }
 
 async function refreshJobs() {

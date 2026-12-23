@@ -193,6 +193,7 @@ export default definePluginEntry({
           stat = null;
         }
         if (!real || !stat?.isFile() || stat.size > ATTACHMENT_MAX_BYTES ||
+            attachmentCandidates([real], { roots: [path.dirname(real)], inboundDir }).files.length === 0 ||
             !realRoots.some((r) => real.startsWith(`${r}${path.sep}`))) {
           skipped += 1;
           continue;
@@ -721,19 +722,19 @@ export default definePluginEntry({
           if (!runs.ok) {
             return;
           }
-          const keep = [];
           const startedNow = new Set();
-          for (const item of queue) {
+          // a copy is walked and each started item is taken out of the live queue: a request queued meanwhile stays
+          for (const item of [...queue]) {
             if (startedNow.has(item.project) || findOpenRun(runs.runs, item.project)) {
-              keep.push(item);
               continue;
             }
             const res = await startRun(item.project, item.request, item.engine ?? undefined, true, { fromQueue: true });
             if (res.busy) {
-              keep.push(item);
               continue;
             }
             startedNow.add(item.project);
+            queue = queue.filter((q) => q !== item);
+            saveQueue();
             const note = res.ok
               ? t("queue.started", { text: res.text })
               : t("queue.failed", { project: item.project, error: short(res.text, 300) });
@@ -744,7 +745,6 @@ export default definePluginEntry({
               }
             }
           }
-          queue = keep;
           state.queue = queue;
         };
         // Every `progressMinutes`: one message on the open Telegram runs, only when something moved.

@@ -476,8 +476,9 @@ class TestDeliverable(helpers.Sandbox):
         from orkestra_core.paths import project_config
 
         root = Path(__file__).resolve().parents[3]
-        gates = project_config(root).get("gates") or []
-        self.assertGreaterEqual(len(gates), 1)
+        gates = project_config(root).get("gates")
+        if not gates:
+            self.skipTest("a fresh clone has no .orkestra/config.json (it is not in git)")
         self.assertFalse(any("deliverable" in str(gate) for gate in gates))
 
 

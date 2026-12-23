@@ -107,7 +107,8 @@ class TestInstalledLayout(unittest.TestCase):
 
     def test_doctor_finds_hooks_agents_and_skills_in_the_installed_location(self):
         cp = self.run_cli("doctor")
-        self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
+        failed = [ln for ln in cp.stdout.splitlines() if ln.startswith("[!!]") and "engine ready" not in ln]
+        self.assertEqual(failed, [], cp.stdout + cp.stderr)             # (a build machine has no agent CLI)
         plugin = str(self.site / "orkestra_plugin")
         self.assertRegex(cp.stdout, r"\[OK\] plugin root .*" + re.escape(os.path.realpath(plugin)))
         self.assertIn("[OK] hook self-test", cp.stdout)
@@ -137,9 +138,9 @@ class TestRealInstall(unittest.TestCase):
             subprocess.run([str(bindir / "python"), "-m", "pip", "install", "-q", str(src)], check=True, env=env,
                            timeout=600)
             exe = str(bindir / ("orkestra.exe" if os.name == "nt" else "orkestra"))
-            version = subprocess.run([exe, "--version"], env=env, capture_output=True, text=True, timeout=120)
+            version = subprocess.run([exe, "--version"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
             self.assertEqual(version.stdout.strip(), "orkestra " + __version__, version.stderr)
-            doctor = subprocess.run([exe, "doctor"], env=env, capture_output=True, text=True, timeout=300)
+            doctor = subprocess.run([exe, "doctor"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)
             self.assertEqual(doctor.returncode, 0, doctor.stdout + doctor.stderr)
             self.assertIn("orkestra_plugin", doctor.stdout)
 

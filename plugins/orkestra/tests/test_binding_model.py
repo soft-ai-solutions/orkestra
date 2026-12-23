@@ -201,7 +201,7 @@ class TestMarkerTrust(Base):
         ev = {"session_id": "sess-rel", "hook_event_name": "PostToolUse", "tool_name": "Bash", "cwd": str(self.ws),
               "tool_input": {"command": "orkestra resume"}, "tool_response": {"stdout": relative, "stderr": ""}}
         cp = subprocess.run([sys.executable, str(helpers.DISPATCH), "PostToolUse"], input=json.dumps(ev), cwd=str(self.ws),
-                            capture_output=True, text=True, env=dict(os.environ))
+                            capture_output=True, text=True, encoding="utf-8", env=dict(os.environ))
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertIsNone(self.bound_run("sess-rel"))
 

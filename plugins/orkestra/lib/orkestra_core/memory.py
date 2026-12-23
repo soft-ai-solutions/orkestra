@@ -14,7 +14,7 @@ from typing import Dict, List, Tuple
 
 from . import i18n
 from . import paths
-from .util import read_json, read_text, today, write_text_atomic
+from .util import file_lock, read_json, read_text, today, write_text_atomic
 
 
 def _clean(cell: str) -> str:
@@ -23,9 +23,16 @@ def _clean(cell: str) -> str:
 
 def feature_add(project: Path, run_id: str, title: str, summary: str, capabilities: List[str]) -> None:
     path = paths.memory_dir(project) / "FEATURES.md"
+    with file_lock(path):                           # read-modify-write: two sessions of one project may both add a row
+        _feature_add(path, run_id, title, summary, capabilities)
+
+
+def _feature_add(path: Path, run_id: str, title: str, summary: str, capabilities: List[str]) -> None:
     text = read_text(path)
     if "| id |" not in text:                        # no table yet (the template normally brings it): current language
-        text = i18n.t("runs.features_header") + ("\n" + text if text.strip() and not text.startswith("# Features") else "")
+        intro, mark, table = i18n.t("runs.features_header").partition("| id |")
+        own = re.sub(r"\A\s*# Features[^\n]*", "", text).strip()          # what the user wrote stays, above the table
+        text = intro + (own + "\n\n" if own else "") + mark + table
     lines = [ln for ln in text.splitlines() if not ln.startswith(f"| {run_id} |")]
     row = f"| {run_id} | {_clean(title)} | {today()} | {_clean(', '.join(capabilities))} | {_clean(summary)[:220]} |"
     lines.append(row)
@@ -34,8 +41,9 @@ def feature_add(project: Path, run_id: str, title: str, summary: str, capabiliti
 
 def append_entry(project: Path, name: str, run_id: str, text: str) -> None:
     path = paths.memory_dir(project) / name
-    cur = read_text(path) or f"# {name[:-3].title()}\n\n"
-    write_text_atomic(path, cur.rstrip() + f"\n\n- {today()} [{run_id}] {text.strip()}\n")
+    with file_lock(path):
+        cur = read_text(path) or f"# {name[:-3].title()}\n\n"
+        write_text_atomic(path, cur.rstrip() + f"\n\n- {today()} [{run_id}] {text.strip()}\n")
 
 
 _WORD = re.compile(r"[^\W\d_]{4,}", re.UNICODE)

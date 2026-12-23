@@ -222,7 +222,7 @@ engine in the run state, and the engine that started a run is the one that resum
 | --- | --- | --- | --- | --- |
 | In the chat | `/orkestra:run <request>` | `/orkestra-run <request>` | `/orkestra:run <request>` | `/skill:orkestra-run <request>` |
 | From a terminal | `orkestra run -p <project> "<request>"` | `orkestra run --engine cursor -p <project> "<request>"` | `orkestra run --engine copilot -p <project> "<request>"` | `orkestra run --engine pi -p <project> "<request>"` |
-| From Telegram | `/run <project> <request>` | `/run cursor <project> <request>` | `/run copilot: <project> <request>` | `/run pi: <project> <request>` |
+| From Telegram | `/run <project> <request>` | `/run cursor: <project> <request>` | `/run copilot: <project> <request>` | `/run pi: <project> <request>` |
 | Bridge API | `{"project": …, "request": …}` | add `"engine": "cursor"` | add `"engine": "copilot"` | add `"engine": "pi"` |
 | Status, continue | `/orkestra:status`, `/orkestra:resume` | `/orkestra-status`, `/orkestra-resume` | `/orkestra:status`, `/orkestra:resume` | `/skill:orkestra-status`, `/skill:orkestra-resume` |
 | Undo a run's file changes | `/orkestra:rollback` | `/orkestra-rollback` | `/orkestra:rollback` | `/skill:orkestra-rollback` |
@@ -530,7 +530,7 @@ live in `<project>/.orkestra/config.json`. The keys you are most likely to touch
 | `guards.<name>` | `true` | Switch one of the nine guards off. `guards.test_syntax` is opt-in and off. |
 | `engine.default` | `claude` | The engine for runs started without an explicit choice (`claude`, `cursor`, `copilot`). |
 | `engine.copilot.model` / `.reasoning_effort` / `.context` / `.allow_all` | `gpt-6-luna` / `max` / `long_context` / `true` | Copilot CLI defaults for every run (model is free text or `auto`; effort `none` to `max`; context `default` or `long_context`). |
-| `watchdog.auto_resume` | `headless` | `off`, `headless` or `all`; `max_auto_resumes` is 3. |
+| `watchdog.auto_resume` | `headless` | `off`, `headless` or `all`; `max_auto_resumes` is 3 (0: never). |
 | `tempo.task_review_required` | `true` | On M and L runs `task done` needs a PASS review of that round. |
 | `tempo.max_dispatches` | `3` | The same agent launched this often for the same task without new evidence makes `orkestra next` answer `escalate`. |
 | `watchdog.autostart` | `true` | SessionStart may start the fast watcher; `daemon_idle_minutes` (30) is how long it lingers without an open run. |

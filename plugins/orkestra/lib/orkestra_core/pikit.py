@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from typing import List, Tuple
 
 from . import engines as EN
 from . import i18n
+from .util import hook_python
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent.parent
 SKILLS = PLUGIN_ROOT / "skills"
@@ -37,15 +39,33 @@ def extension_path() -> Path:
     return pi_home() / "extensions" / "orkestra-guard.js"
 
 
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def _python() -> str:
+    """The program the extension starts. Windows has no `python3` (or only the Store stub), and a hook that cannot start
+    blocks every tool call, so the interpreter is written out there; an earlier one that still exists is kept."""
+    if not _is_windows():
+        return "python3"
+    try:
+        m = re.search(r"^const PYTHON = (\".*\");$", extension_path().read_text(encoding="utf-8"), re.M)
+        kept = json.loads(m.group(1)) if m else ""
+    except (OSError, ValueError):
+        kept = ""
+    return kept if os.path.isabs(kept) and os.path.exists(kept) else hook_python()
+
+
 def extension_text() -> str:
     hook = json.dumps(str(PLUGIN_ROOT / "hooks" / "pi_hook.py"))
     body = r'''
 import { spawnSync } from "node:child_process";
 
+const PYTHON = __PYTHON__;
 const HOOK = __HOOK__;
 
 function ask(payload) {
-  const run = spawnSync("python3", [HOOK], {
+  const run = spawnSync(PYTHON, [HOOK], {
     input: JSON.stringify(payload),
     encoding: "utf8",
     timeout: 8000,
@@ -117,7 +137,7 @@ export default function (pi) {
   });
 }
 '''
-    return EXTENSION_MARK + body.replace("__HOOK__", hook)
+    return EXTENSION_MARK + body.replace("__PYTHON__", json.dumps(_python())).replace("__HOOK__", hook)
 
 
 def detected() -> bool:

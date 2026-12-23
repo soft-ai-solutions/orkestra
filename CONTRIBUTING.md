@@ -15,6 +15,8 @@ A few rules keep it safe to change.
    cd integrations/openclaw/plugin && npm test          # logic-only (CI)
    cd integrations/openclaw/plugin && npm run test:e2e  # optional e2e; needs OPENCLAW_PKG
    ```
+   CI runs the same suites through `plugins/orkestra/tests/run_modules.py`: one process per module, several at a time, and a
+   module that hangs is stopped and named.
    The Python suites use only the standard library; the OpenClaw logic suite uses Node's built-in test runner and has no npm dependencies. OpenClaw e2e is optional and skips when `OPENCLAW_PKG` (default Homebrew path) is missing.
 3. **Limits on time are CPU budgets, not wall-clock** (`helpers.assert_cpu_under`); tests must pass on a busy machine.
 4. **Generated files.** `plugins/orkestra/cursor/` is generated from the Claude sources:

@@ -46,7 +46,8 @@ _PYPROJECT = "[project]\nname = \"greeter\"\ndescription = \"A tiny greeting lib
 
 def isolated_env(root: Path, lang: str) -> Dict[str, str]:
     """The environment of every child: all state under `root`, none of the user's homes."""
-    env = {k: v for k, v in os.environ.items() if k not in _DROP_ENV}
+    # GIT_DIR / GIT_INDEX_FILE (set for git hooks and aliases) would send the demo's commit into the caller's repository
+    env = {k: v for k, v in os.environ.items() if k not in _DROP_ENV and not k.upper().startswith("GIT_")}
     home = root / "home"
     env.update({
         "ORKESTRA_HOME": str(home / "orkestra"),

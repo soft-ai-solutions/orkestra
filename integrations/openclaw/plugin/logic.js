@@ -422,10 +422,12 @@ export function ownerProjects(text, projects) {
 }
 
 // "ide ayaklandır", "IDE'yi ayağa kaldır", "ide'yi yeniden başlat", "restart the ide", "revive ide", "/ide"
-const REVIVE_VERB = /^(ayaklandir|ayaga|kaldir|baslat|yeniden|restart|revive|relaunch|start|reopen|ac|acar|acin)/;
+// "aç" only in its own forms: "acil", "acaba" and "acik mi" are other words, and an order with one must not be swallowed
+const REVIVE_VERB = /^(?:ayaklandir|ayaga|kaldir|baslat|yeniden|restart|revive|relaunch|start|reopen|ac(?:ar|in|iniz|ip|sana|iver|abilir|alim|tir)?$)/;
 
-// A status question asks how work is going; it never asks for a change. Folded text, Turkish and English.
-const STATUS_ASK = /\b(?:ne durumda|durum(?:u)? (?:ne|nedir)|nasil gidiyor|nerede kaldi|neler (?:devam|yapiliyor|oluyor)|devam eden|acik isler|isler ne|ajanlar ne|hangi isler|status|what'?s running|what is running|how is .{0,40}going|progress)\b/;
+// A status question asks how work is going; it never asks for a change. Folded text, Turkish and English. A "status bar"
+// or a "progress page" is a part of the owner's product, not a question about the work.
+const STATUS_ASK = /\b(?:ne durumda|durum(?:u)? (?:ne|nedir)|nasil gidiyor|nerede kaldi|neler (?:devam|yapiliyor|oluyor)|devam eden|acik isler|isler ne|ajanlar ne|hangi isler|what'?s running|what is running|how is .{0,40}going)\b|\b(?:status|progress)\b(?![ -]?(?:bar|page|code|line|icon|indicator|badge|field|column|label|message|text|screen|light|colou?r|cubug|sayfa|kod|ikon|renk|reng|alan|sutun|metin|metn|yazi|mesaj))/;
 // Words that turn a message into an order to change something ("durum çubuğunu yeşil yap"): whole words or stems.
 const CHANGE_WORD = /^(?:yap|yaz|sil|kur|ekle\w*|duzelt\w*|degistir\w*|guncelle\w*|olustur\w*|yayinla\w*|baslat\w*|fix|build|add|deploy|commit|push|create|change|update|write|remove|delete)$/;
 
@@ -624,7 +626,8 @@ export function parseIntervene(text) {
   if (STOP_WORD.test(fold(lead[1]).replace(/[^a-z]/g, "")) && lead[2].trim()) {
     return { action: "stop", target: lead[2].trim().split(/\s+/)[0].replace(/[:.,]+$/, ""), text: "" };
   }
-  const t = /^(#?\d{1,2}|[\p{L}\p{N}._-]+)(?:\s*(?:nolu|numarali|numaralı|no'?lu)(?:\s+(?:işe|ise|işi|isi|sohbete|sohbeti))?)?[\s:,-]*(.*)$/su.exec(rest);
+  // a number only when it stands alone: "2048-game" and "3d-game" are project names
+  const t = /^(#?\d{1,2}(?:(?![\p{L}\p{N}])|(?=nolu|numaral|no'?lu))|[\p{L}\p{N}._-]+)(?:\s*(?:nolu|numarali|numaralı|no'?lu)(?:\s+(?:işe|ise|işi|isi|sohbete|sohbeti))?)?[\s:,-]*(.*)$/su.exec(rest);
   if (!t) {
     return { action: "help" };
   }

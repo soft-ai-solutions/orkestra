@@ -451,7 +451,7 @@ class TestHookOutputAndGrants(Base):
         """15 — two JSON objects on stdout are unparseable and the takeover warning was lost."""
         out = self.start()
         marker = [ln for ln in out.splitlines() if ln.startswith("[orkestra:bind]")][0]
-        cp = subprocess.run([helpers.sys.executable, str(helpers.DISPATCH), "PostToolUse"], capture_output=True, text=True,
+        cp = subprocess.run([helpers.sys.executable, str(helpers.DISPATCH), "PostToolUse"], capture_output=True, text=True, encoding="utf-8",
                             input=json.dumps({"session_id": "sess-2", "tool_name": "Bash", "hook_event_name": "PostToolUse",
                                               # 2026-10-12: a marker counts only in the output of `orkestra start|resume`
                                               "tool_input": {"command": "orkestra resume"}, "cwd": str(self.proj),

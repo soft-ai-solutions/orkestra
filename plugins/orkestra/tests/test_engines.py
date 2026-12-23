@@ -714,7 +714,7 @@ class TestRecordedCursorRun(CursorBase):
 class TestCursorRobustness(CursorBase):
     def raw(self, event, stdin):
         cp = subprocess.run([sys.executable, str(helpers.CURSOR_HOOK), event], input=stdin, capture_output=True,
-                            text=True, env=dict(os.environ))
+                            text=True, encoding="utf-8", env=dict(os.environ))
         self.assertEqual(cp.returncode, 0, cp.stderr)
         return json.loads(cp.stdout)
 
@@ -732,12 +732,12 @@ class TestCursorRobustness(CursorBase):
         self.start()
         self.advance_to_approve()
         for sid in (CONV, self.sid):
-            cp = subprocess.run([sys.executable, str(helpers.DISPATCH), "UserPromptSubmit"], capture_output=True, text=True,
+            cp = subprocess.run([sys.executable, str(helpers.DISPATCH), "UserPromptSubmit"], capture_output=True, text=True, encoding="utf-8",
                                 input=json.dumps({"session_id": sid, "conversation_id": CONV, "prompt": "onay",
                                                   "cursor_version": "2026.10.01", "hook_event_name": "UserPromptSubmit"}))
             self.assertEqual((cp.returncode, cp.stdout), (0, ""))
         self.assertFalse((self.proj / ".orkestra" / "runs" / self.rid / "approval.json").exists())
-        cp = subprocess.run([sys.executable, str(helpers.DISPATCH), "PreToolUse"], capture_output=True, text=True,
+        cp = subprocess.run([sys.executable, str(helpers.DISPATCH), "PreToolUse"], capture_output=True, text=True, encoding="utf-8",
                             input=json.dumps({"session_id": self.sid, "tool_name": "Shell", "cursor_version": "x",
                                               "tool_input": {"command": "git push --force"}}))
         self.assertEqual((cp.returncode, cp.stdout), (0, ""))
@@ -1144,7 +1144,7 @@ class TestCursorKit(helpers.Sandbox):
         self.assertIn("[OK] `orkestra` on PATH", out)
         # the installed hook command works as Cursor would start it
         cmd = [e for e in doc["hooks"]["preToolUse"] if "cursor_hook.py" in e["command"]][0]["command"]
-        cp = subprocess.run(cmd, shell=True, input='{"tool_name": "Read", "tool_input": {}}', capture_output=True, text=True)
+        cp = subprocess.run(cmd, shell=True, input='{"tool_name": "Read", "tool_input": {}}', capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(json.loads(cp.stdout), {"permission": "allow"})
         # again: nothing to do, no second backup
         again = self.kit("install").stdout

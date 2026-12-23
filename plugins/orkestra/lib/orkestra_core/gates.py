@@ -118,6 +118,16 @@ def _uses_unittest_only(d: Path, pyproject: str, test_dirs: List[str], root_py_t
     return False
 
 
+_IS_WINDOWS = os.name == "nt"           # a module constant so tests can exercise the Windows branches (not os.name: pathlib)
+
+
+def _wrapper(d: Path, script: str, tool: str) -> str:
+    """The project's own wrapper script, in the form the platform shell can start, or the installed tool."""
+    if _IS_WINDOWS:
+        return next((name for name in (script + ".cmd", script + ".bat") if (d / name).exists()), tool)
+    return f"./{script}" if (d / script).exists() else tool
+
+
 def _detect_dir(d: Path, cwd: str, add: Any) -> None:
     pj = d / "package.json"
     if pj.exists():
@@ -141,10 +151,13 @@ def _detect_dir(d: Path, cwd: str, add: Any) -> None:
     root_py_tests = sorted(d.glob("test_*.py")) if not pj.exists() else []      # a stray script in a JS repo is no suite
     if (d / "pyproject.toml").exists() or (d / "requirements.txt").exists() or (d / "setup.py").exists() or root_py_tests:
         runner = "uv run " if (d / "uv.lock").exists() else ("poetry run " if (d / "poetry.lock").exists() else "")
-        py = "python3 -m " if not runner else ""
+        py = "" if runner else ("python -m " if _IS_WINDOWS else "python3 -m ")
         if not runner:
             for venv in (".venv", "venv"):
-                if (d / venv / "bin" / "python").exists():
+                if _IS_WINDOWS and (d / venv / "Scripts" / "python.exe").exists():
+                    py = f"{venv}\\Scripts\\python -m "
+                    break
+                if not _IS_WINDOWS and (d / venv / "bin" / "python").exists():
                     py = f"{venv}/bin/python -m "
                     break
         pyproject = (d / "pyproject.toml").read_text(encoding="utf-8", errors="replace") if (d / "pyproject.toml").exists() else ""
@@ -180,13 +193,11 @@ def _detect_dir(d: Path, cwd: str, add: Any) -> None:
             add(_gate(f"{tool}-test", f"{tool} test", "test", timeout=1800, cwd=cwd))
 
     if (d / "pom.xml").exists():
-        mvn = "./mvnw" if (d / "mvnw").exists() else "mvn"
+        mvn = _wrapper(d, "mvnw", "mvn")
         add(_gate("maven-test", f"{mvn} -q test", "test", timeout=2400, cwd=cwd))
-    elif ((d / "build.gradle").exists() or (d / "build.gradle.kts").exists()) and (d / "gradlew").exists() and not pj.exists():
-        add(_gate("gradle-test", "./gradlew test --quiet", "test", timeout=2400, cwd=cwd))
     elif not pj.exists() and any((d / f).exists() for f in ("settings.gradle", "settings.gradle.kts", "build.gradle",
                                                               "build.gradle.kts")):
-        gradle = "./gradlew" if (d / "gradlew").exists() else "gradle"
+        gradle = _wrapper(d, "gradlew", "gradle")
         add(_gate("gradle-test", f"{gradle} test --quiet", "test", timeout=2400, cwd=cwd))
 
     slns = list(d.glob("*.sln"))
@@ -244,9 +255,6 @@ def _detect_dir(d: Path, cwd: str, add: Any) -> None:
 
 
 # ---------------------------------------------------------------- running
-
-
-_IS_WINDOWS = os.name == "nt"           # a module constant so tests can exercise the Windows branches (not os.name: pathlib)
 
 
 def _resolve_argv(argv, env: Optional[dict]) -> List[str]:
@@ -387,10 +395,11 @@ def _stream_cmd(cmd, *, cwd: str, env: dict, timeout: int, idle_timeout: int, lo
             pass
         raise
     finally:
-        try:
-            proc.stdout.close()
-        except (OSError, ValueError):
-            pass
+        if not reader.is_alive():           # a daemon in its own session can hold the pipe for ever: closing it here
+            try:                            # would wait for the reader's lock, so the reader keeps it until that ends
+                proc.stdout.close()
+            except (OSError, ValueError):
+                pass
     code = proc.returncode if proc.returncode is not None else 124
     if reason in ("timeout", "idle"):
         code = 124
@@ -440,6 +449,27 @@ def is_env_error(code: int, output: str, cmd: str = "") -> bool:
     return False
 
 
+_FILE_UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')     # `web/unit` is a folder that is not there, `web:unit` a stream on NTFS
+
+
+def unique_names(gates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The gates with every name used once (`test`, `test-2`), as detect() names them. Results are compared by name:
+    of two gates called `test`, a failure of one would be hidden behind the other."""
+    taken = {g.get("name") for g in gates}
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for g in gates:
+        name, i = g.get("name"), 2
+        if name in seen:
+            while f"{name}-{i}" in taken:
+                i += 1
+            g = dict(g, name=f"{name}-{i}")
+            taken.add(g["name"])
+        seen.add(g.get("name"))
+        out.append(g)
+    return out
+
+
 def run_gate(project: Path, gate: Dict[str, Any], log_dir: Path, label: str, abort: Any = None) -> Dict[str, Any]:
     log_dir.mkdir(parents=True, exist_ok=True)
     cwd = (Path(project) / gate.get("cwd", ".")).resolve(strict=False)
@@ -453,7 +483,7 @@ def run_gate(project: Path, gate: Dict[str, Any], log_dir: Path, label: str, abo
     idle = False
     timeout = int(gate.get("timeout", DEFAULT_TIMEOUT))
     idle_timeout = int(gate.get("idle_timeout") or 0)       # 0 = off; e2e gates: 300 is a sensible value (see onboard)
-    log_path = log_dir / f"{label}-{gate['name']}.log"
+    log_path = log_dir / f"{label}-{_FILE_UNSAFE.sub('_', gate['name'])}.log"
     output = ""
     with open(log_path, "wb") as lf:
         lf.write(f"$ {gate['cmd']}\n(cwd={cwd})\n\n".encode("utf-8", "replace"))
@@ -625,12 +655,14 @@ def compare(baseline: List[Dict[str, Any]], current: List[Dict[str, Any]]) -> Di
         if name not in c:
             missing.append(name)
     ok = not regressions and not new_fail and not missing
+    # a gate that now runs another command no longer proves what the baseline proved: named, for the reviewer to judge
+    changed = [n for n, cur in c.items() if n in b and b[n].get("cmd") and cur.get("cmd") and b[n]["cmd"] != cur["cmd"]]
     env_errors = [n for n, cur in c.items() if cur.get("env_error") and not cur["ok"]
                   and n not in regressions and n not in new_fail]
     pre_existing = [n for n in pre_existing if n not in env_errors]
     return {"ok": ok, "regressions": regressions, "fixed": fixed, "pre_existing_failures": pre_existing,
             "new_gate_failures": new_fail, "new_gate_passes": new_pass, "not_run": missing,
-            "env_errors": env_errors}
+            "env_errors": env_errors, "changed_commands": changed}
 
 
 def all_env_error(results: List[Dict[str, Any]]) -> bool:
@@ -661,7 +693,7 @@ def format_results(results: List[Dict[str, Any]], comparison: Optional[Dict[str,
         out += "\n\n" + ("NO REGRESSIONS" if comparison["ok"] else "REGRESSION DETECTED")
         if all_env_error(results):
             out += "\n" + i18n.t("runs.gates_none_ran")
-        for key in ("regressions", "new_gate_failures", "not_run", "pre_existing_failures", "fixed"):
+        for key in ("regressions", "new_gate_failures", "not_run", "changed_commands", "pre_existing_failures", "fixed"):
             if comparison.get(key):
                 out += f"\n- {key}: {', '.join(comparison[key])}"
     env = [r["name"] for r in results if r.get("env_error") and not r["ok"]]
@@ -704,11 +736,14 @@ def dependency_sets(project: Path) -> Dict[str, List[str]]:
     if pp.exists():
         txt = pp.read_text(encoding="utf-8", errors="replace")
         names = set()
-        m = re.search(r"^dependencies\s*=\s*\[(.*?)\]", txt, re.S | re.M)
+        # strings and comments are read whole: the `]` of "uvicorn[standard]" does not end the list
+        m = re.search(r"""^dependencies\s*=\s*\[((?:\#[^\n]*\n|"[^"\n]*"|'[^'\n]*'|[^\]"'\#])*)\]""", txt, re.M)
         if m:
-            for item in re.findall(r"[\"']([^\"']+)[\"']", m.group(1)):
+            for item in re.findall(r"""\#[^\n]*|["']([^"'\n]+)["']""", m.group(1)):
+                if not item:
+                    continue
                 names.add(re.split(r"[<>=!~\[; ]", item, maxsplit=1)[0].lower())
-        for block in re.finditer(r"^\[tool\.poetry\.(?:dev-)?dependencies\]\s*\n(.*?)(?=^\[|\Z)", txt, re.S | re.M):
+        for block in re.finditer(r"^\[tool\.poetry\.(?:dev-|group\.[^\]\n.]+\.)?dependencies\]\s*\n(.*?)(?=^\[|\Z)", txt, re.S | re.M):
             for line in block.group(1).splitlines():
                 mm = re.match(r"^([A-Za-z0-9_.\-]+)\s*=", line)
                 if mm and mm.group(1).lower() != "python":
@@ -717,7 +752,7 @@ def dependency_sets(project: Path) -> Dict[str, List[str]]:
     gm = project / "go.mod"
     if gm.exists():
         txt = gm.read_text(encoding="utf-8", errors="replace")
-        names = set(re.findall(r"^\s*([a-zA-Z0-9.\-_/]+\.[a-z]+/[^\s]+)\s+v", txt, re.M))
+        names = set(re.findall(r"^\s*(?:require\s+)?([a-zA-Z0-9.\-_/]+\.[a-z]+/[^\s]+)\s+v", txt, re.M))
         out["go.mod"] = sorted(names)
     ct = project / "Cargo.toml"
     if ct.exists():

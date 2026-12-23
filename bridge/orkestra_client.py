@@ -168,7 +168,7 @@ def ensure_dashboard(wait: float = 15.0) -> Dict[str, Any]:
 def _app_running(bundle: Path) -> bool:
     """Whether the app's main executable runs (`ps`: `pgrep -f` misses some signed apps' arguments on macOS)."""
     try:
-        out = subprocess.run(["ps", "-axo", "comm="], capture_output=True, text=True, timeout=20).stdout
+        out = subprocess.run(["ps", "-axo", "comm="], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         return False
     prefix = f"{bundle}/Contents/MacOS/"
@@ -220,10 +220,11 @@ def main(argv: List[str]) -> int:
         print(t("bridge.client.help"))
         return 2
     cmd, args = argv[0], argv[1:]
-    engine, args = _opt(args, "--engine")
+    # each option is read only by the commands that have it: the words of an answer ("run it with --timeout 30") stay
+    engine, args = _opt(args, "--engine") if cmd == "start" else (None, args)
     chat, args = _opt(args, "--chat-id")
-    source, args = _opt(args, "--source", "cli")
-    timeout, args = _opt(args, "--timeout", "1800")
+    source, args = _opt(args, "--source", "cli") if cmd == "start" else ("cli", args)
+    timeout, args = _opt(args, "--timeout", "1800") if cmd == "wait" else ("1800", args)
     owner = "--owner" in args
     args = [a for a in args if a != "--owner"] if cmd == "start" else args
     if cmd == "start":
@@ -286,7 +287,7 @@ def main(argv: List[str]) -> int:
         deadline = time.time() + float(timeout or 1800)
         while True:
             code, body = _call("GET", f"/jobs/{args[0]}")
-            if code != 200 or body.get("status") != "running" or time.time() > deadline:
+            if code != 200 or body.get("status") not in ("running", "queued") or time.time() > deadline:
                 break
             time.sleep(5)
         if code == 200:

@@ -234,7 +234,7 @@ class Sandbox(unittest.TestCase):
 
     @staticmethod
     def git(p: Path, *args: str) -> str:
-        cp = subprocess.run(["git", "-C", str(p), *args], capture_output=True, text=True)
+        cp = subprocess.run(["git", "-C", str(p), *args], capture_output=True, text=True, encoding="utf-8")
         if cp.returncode != 0:
             raise AssertionError(f"git {args} failed: {cp.stderr}")
         return cp.stdout
@@ -244,7 +244,7 @@ class Sandbox(unittest.TestCase):
         if env:
             e.update(env)
         cp = subprocess.run([sys.executable, str(BIN), *args], cwd=str(cwd or self.tmp), capture_output=True,
-                            text=True, env=e)
+                            text=True, encoding="utf-8", env=e)
         if check and cp.returncode != 0:
             raise AssertionError(f"orkestra {' '.join(args)} → {cp.returncode}\nSTDOUT:\n{cp.stdout}\nSTDERR:\n{cp.stderr}")
         return cp
@@ -253,7 +253,7 @@ class Sandbox(unittest.TestCase):
         payload = dict(payload)
         payload.setdefault("hook_event_name", event)
         cp = subprocess.run([sys.executable, str(DISPATCH), event], input=json.dumps(payload), capture_output=True,
-                            text=True, env=dict(os.environ))
+                            text=True, encoding="utf-8", env=dict(os.environ))
         if cp.returncode != 0:
             raise AssertionError(f"hook {event} exit {cp.returncode}: {cp.stderr}")
         return json.loads(cp.stdout) if cp.stdout.strip() else {}

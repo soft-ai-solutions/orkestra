@@ -135,7 +135,7 @@ class TestSessionStartHook(Layout):
         ev = {"hook_event_name": "SessionStart", "session_id": "s-plugincopy", "source": "startup",
               "cwd": str(self.tmp / "ws")}
         cp = subprocess.run([sys.executable, str(self.copy / "hooks" / "dispatch.py"), "SessionStart"],
-                            input=json.dumps(ev), capture_output=True, text=True, env=self.env, timeout=60)
+                            input=json.dumps(ev), capture_output=True, text=True, encoding="utf-8", env=self.env, timeout=60)
         self.assertEqual(cp.returncode, 0, cp.stderr[-600:])
         return cp.stdout
 

@@ -317,6 +317,9 @@ def _quiet(name: str, ev: dict):
         return {"permission": "allow"} if name == "preToolUse" else {}
     if _concerned(conv):
         return None                                 # drives (or drove) a run, or is a run's subagent
+    if _global_guards() or _cursor_run_recent():
+        return None     # opted in, or it may be a subagent of a running Cursor run. Before the shell is followed: the
+    #                     full path follows it too, and a relative `cd sub` must be applied once
     ti = ev.get("tool_input") if isinstance(ev.get("tool_input"), dict) else {}
     if ev.get("tool_name") == "Shell":
         command = str(ti.get("command") or "")
@@ -326,8 +329,6 @@ def _quiet(name: str, ev: dict):
             _cwd_follow(conv, command, _cwd_get(conv, ev), str(ev.get("tool_use_id") or ""))
         else:
             _cwd_settle(conv, str(ev.get("tool_use_id") or ""), name == "postToolUse")
-    if _global_guards() or _cursor_run_recent():
-        return None                                 # opted in, or it may be a subagent of a running Cursor run
     return {"permission": "allow"} if name == "preToolUse" else {}
 
 
@@ -554,9 +555,7 @@ def actor(ev: dict):
 def _paths_of(name: str, ti: dict):
     if name == "ApplyPatch":
         text = str(ti.get("patch") or ti.get("input") or ti.get("content") or "")
-        found = re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$", text, re.M)
-        found += re.findall(r"^(?:\+\+\+|---) (?:[ab]/)?(\S+)", text, re.M)
-        return [p for p in dict.fromkeys(found) if p and p != "/dev/null"][:50]
+        return L.engines.patch_paths(text)          # all of them: a file past a cap would be written unchecked
     return [str(ti[k]) for k in PATH_KEYS if isinstance(ti.get(k), str) and ti.get(k)][:1]
 
 

@@ -21,6 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "plugins" / "orkestra" / "lib"))
 from orkestra_core.i18n import t  # noqa: E402  (the text a person reads follows ORKESTRA_LANG / config / locale)
+from orkestra_core.util import write_json_atomic  # noqa: E402
 
 N8N_URL = os.environ.get("N8N_URL", "http://localhost:5678").rstrip("/")
 BRIDGE_CFG = Path(os.environ.get("ORKESTRA_HOME") or "~/.orkestra").expanduser() / "bridge.secret.json"
@@ -68,10 +69,7 @@ def ensure_webhook_credential(key: str, cfg: dict) -> str:
         import secrets as _s
         secret = _s.token_urlsafe(24)
         cfg["n8n_webhook_key"] = secret
-        tmp = BRIDGE_CFG.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, BRIDGE_CFG)
+        write_json_atomic(BRIDGE_CFG, cfg)          # private (0600) from its first byte
     cred = api(
         "/api/v1/credentials",
         "POST",
@@ -83,6 +81,19 @@ def ensure_webhook_credential(key: str, cfg: dict) -> str:
         key,
     )
     return cred["id"]
+
+
+def replace_old_credential(key: str, cfg: dict, cred_id: str) -> None:
+    """Every import makes a credential (n8n cannot look one up); the one of the import before is deleted, now that no
+    workflow of ours uses it. A failure leaves an unused credential, nothing else."""
+    old = cfg.get("n8n_credential_id")
+    cfg["n8n_credential_id"] = cred_id
+    write_json_atomic(BRIDGE_CFG, cfg)
+    if old and old != cred_id:
+        try:
+            api(f"/api/v1/credentials/{old}", "DELETE", None, key)
+        except (OSError, ValueError):
+            pass
 
 
 def find_existing(existing, name):
@@ -116,6 +127,7 @@ def main() -> int:
                 print(t("bridge.n8n.active", url=N8N_URL, config=BRIDGE_CFG))
             except urllib.error.HTTPError as exc:
                 print(t("bridge.n8n.activate_failed", code=exc.code))
+    replace_old_credential(key, cfg, cred_id)
     print(t("bridge.n8n.callback_url", url=N8N_URL))
     return 0
 

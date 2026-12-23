@@ -40,38 +40,55 @@ _LEAD = r"(^|[.!?,;:]\s*|\b(please|and|then|now|also|just|only|ve|sonra|lütfen|
 # "commit & push", "commit and push", "commit ve push" (+ "da yap"); not when negated or asked as a question.
 _COMMIT_AND_PUSH = (r"\b(commit|komit)\s*(&|and|ve|\+|/)\s*push\b"
                     r"(?!\s*(da\s+|de\s+)?(yapma|etme|atma|yaptın|ettin|attın|yapıldı|edildi|m[ıiuü]\b|bildirim|notification))")
+# "don't forget to commit", "push'lamayı unutma": orders, although a refusal word stands in them
+_FORGET_EN = r"\b(?:don'?t|do\s+not)\s+forget\s+to\s+(?:(?!not\b)[\w-]+\s+){0,3}?"
+_FORGET_TR = r"(?:'?l[ae]may[ıi]|'?lemeyi|\s+(?:at|et|yap)m[ae]y[ıi])\s+(?:da\s+|de\s+|sak[ıi]n\s+)?unutma(?:y[ıi]n\w*)?\b"
+_NOT_FORGET = r"(?!y[ıi]\s+(?:da\s+|de\s+|sak[ıi]n\s+)?unutma(?:y[ıi]n\w*)?\b)"
 _COMMIT_POS = _LazyRe(
     r"\b(commit|komit)'?ler\s*m[ıi]s[ıi]n\w*"
     r"|\b(commit|komit)'?le(?!n?m[ae]|r\b|ri\b|rin|re\b|rde|rden|ri\w)\w*"   # commitle, commitleyip (not commitler/-leri)
     r"|\b(commit|komit)\s+(at|et|yap|oluştur|create)(?!m[ae])\b"  # commit at / commit et
     r"|\bcommit\s+(it|this|that|these|them|all|everything|the\s+changes|changes|my\s+changes|your\s+changes|the\s+fix|the\s+work)\b"
     r"|" + _LEAD + r"commit\b" + _NOUNISH +
-    r"|\bgit\s+commit\b|" + _COMMIT_AND_PUSH, re.I)
-_COMMIT_NEG = _LazyRe(r"\b(commit|komit)'?(le)?n?m[ae]\w*|\b(commit|komit)\s+(atma|etme|yapma)\w*", re.I)
+    r"|\bgit\s+commit\b|" + _FORGET_EN + r"commit\b|\b(?:commit|komit)" + _FORGET_TR + r"|" + _COMMIT_AND_PUSH, re.I)
+# "neden commitlemedin, commitle": the past tense tells or asks what happened, it refuses nothing
+_NOT_PAST = r"(?!d[ıi](?:n(?:[ıi]z)?|m|k|l[ae]r)?\b)"
+_COMMIT_NEG = _LazyRe(r"\b(commit|komit)'?(le)?n?m[ae]" + _NOT_PAST + _NOT_FORGET + r"\w*"
+                      r"|\b(commit|komit)\s+(atma|etme|yapma)" + _NOT_PAST + _NOT_FORGET + r"\w*", re.I)
 
+# The words the guard's own hint asks for. Only as an order that opens the message (or follows "please"): "force push yasak",
+# "force push is not allowed here" and "the server rejects force push" say something about it and grant nothing.
+_FORCE_ORDER = (r"(?:^\s*|\b(?:please|lütfen)\s+)force[\s-]*push(?=\s*(?:[.!]?\s*$|(?:yap|et|at)\b"
+                r"|(?:it|this|that|the\s+(?:branch|commits?|changes))\s*(?:[.!,;]|$|please\b|now\b)))")
 _PUSH_POS = _LazyRe(
     r"\bpush'?lar\s*m[ıi]s[ıi]n\w*|\bpush'?la(?!n?m[ae]|r\b|rı|rın)\w*"
     r"|\bpush\s+(et|yap|at)(?!m[ae])\b"
     r"|\bpush\s+(it|this|that|them|the\s+changes|changes|everything|to\s+\w+|origin|upstream)\b"
     r"|" + _LEAD + r"push\b" + _NOUNISH +
-    r"|\bgit\s+push\b|" + _COMMIT_AND_PUSH, re.I)
-_PUSH_NEG = _LazyRe(r"\bpush'?(la)?n?m[ae]\w*|\bpush\s+(etme|yapma|atma)\w*", re.I)
+    r"|\bgit\s+push\b|" + _FORCE_ORDER + r"|" + _FORGET_EN + r"push\b|\bpush" + _FORGET_TR + r"|" + _COMMIT_AND_PUSH, re.I)
+_PUSH_NEG = _LazyRe(r"\bpush'?(la)?n?m[ae]" + _NOT_PAST + _NOT_FORGET + r"\w*"
+                    r"|\bpush\s+(etme|yapma|atma)" + _NOT_PAST + _NOT_FORGET + r"\w*", re.I)
 
-_NEG_EN = _LazyRe(r"\b(don'?t|do\s+not|never|no|without|avoid|dont)\s+(\w+\s+){0,3}?(commit|push)\w*", re.I)
+_NEG_EN = _LazyRe(r"\b(don'?t|do\s+not|never|no|without|avoid|dont)\s+(?!forget\s+to\s+(?!not\b))(\w+\s+){0,3}?(commit|push)\w*", re.I)
 
 _FORCE = _LazyRe(r"\b(force[\s-]*push|push\s+--force|--force-with-lease|zorla\s*push|force\s+ile)(?!\s*(yapma|etme|atma|kullanma)|\w*\s+yapma)", re.I)
 _AMEND = _LazyRe(r"(--amend|\bamend\w*)\b", re.I)
 _BRANCH = _LazyRe(
     r"\b(branch|dal)\w*\s+(aç|oluştur|yarat|create|değiştir|switch)(?!m[ae])"
-    r"|\b\S+'?(e|a|ye|ya)\s+(geç|switch)\b(?!m[ae])"
-    r"|\b(switch|checkout)\s+(to\s+)?\S+"
+    # "main'e geç", "develop'a geç", "feature/x e geç"; not "bir sonraki adıma geç", "diğer konuya geç"
+    r"|\b(?:\S{1,60}'(?:y?[ea])|(?=\S{0,60}[/_\d-])\S{1,60}\s?y?[ea]|(?:main|master|dev|develop|staging|release)[ea]?)\s+(geç|switch)\b(?!m[ae])"
+    r"|\bswitch\s+(?:back\s+)?to\s+\S+|\bgit\s+(?:switch|checkout)\s+\S+"
+    r"|(?<!the\s)\bcheckout\s+(?!(?:page|flow|screen|button|form|process|step|component|code|logic|session|total|is|was|does|fails?|"
+    r"crash\w*|and|or)\b)\S+"
     r"|\b(yeni|new|create|switch\s+to|checkout)\s+(a\s+)?(branch|dal)\b"
     r"|checkout\s+-b|switch\s+-c|\bbranch'?(e|a)\s+geç", re.I)
 _PR = _LazyRe(r"\b(pr|pull\s*request|merge\s*request)\b\s*(aç|oluştur|create|open|gönder)(?!m[ae])"
                  r"|\b(open|create)\s+(a\s+)?(pr|pull\s*request)\b", re.I)
 _GH_WRITE = _LazyRe(r"\b(issue|release|label|gist)\w*\s+(aç|oluştur|kapat|yaz|ekle|create|close|open|publish|yayınla)(?!m[ae])"
                        r"|\b(pr|issue)\w*\s+(yorum|comment)\w*\s+(yaz|ekle|bırak|post|add)", re.I)
-_SYNC = _LazyRe(r"\b(merge|rebase|pull|cherry-pick|revert)\w*\s+(et|yap|çek|it|this|that|from|origin|main|master|develop|the)(?!m[ae])"
+_SYNC = _LazyRe(r"\b(merge|rebase|pull|cherry-pick|revert)\w*\s+(et|yap|çek|it|this|that|from|origin|main|master|develop"
+                   r"|the\s+(?:[\w./-]+\s+){0,2}?(?:branch(?:es)?|prs?|pull\s+requests?|commits?|changes|main|master|develop|upstream|"
+                   r"remote|origin|release|latest))(?!m[ae])"
                    r"|\b(son\s+)?değişiklikleri\s+çek(?!m[ae])"
                    r"|\bgit\s+(merge|rebase|pull|cherry-pick|revert)\b|\b(pull|çek)\s+(the\s+)?(latest|son\s+değişiklikleri)", re.I)
 _TAG = _LazyRe(r"\b(tag|etiket)\w*\s+(oluştur|at|ekle|create|bas)(?!m[ae])|\bcreate\s+(a\s+)?tag\b|\bgit\s+tag\s+\S|\btag'?l[ae]\w*", re.I)
@@ -85,17 +102,69 @@ def _lower(text: str) -> str:
     return norm_lower(text or "").replace("’", "'").replace("‘", "'")
 
 
+# A match of a vocabulary above is not a request when the words around it refuse, ask, tell or postpone:
+#   "don't open a PR", "reset --hard yapma", "did you commit it?", "how does git push work", "I'll push it myself",
+#   "commit yok", "commit edilmesin", "push'u ben yaparım".
+# The gap words stop at and / then / but: "don't break it and create a branch" still asks for the branch.
+_GAP = r"(?:(?!(?:and|then|but|just|so|ve|ama|sonra)\b)[\w'-]+\s+)"
+_VOID_BEFORE = _LazyRe(
+    r"\b(?:(?:don'?t|dont|do\s+not)(?!\s+forget\b)|never|without|avoid|should\s*n[o']?t|must\s*n[o']?t|need\s*n[o']?t|may\s+not|no\s+need\s+to)\s+" + _GAP + r"{0,3}$"
+    r"|\bno\s+$|\b(?:fix|debug|rename|document)\s+(?:the\s+)?$"
+    r"|\b(?:did|have|has|had|should|shall)\s+(?:you|we|i|they|it)\s+" + _GAP + r"{0,2}$"
+    r"|\b(?:i'?ll|i\s+will|we'?ll|we\s+will|let\s+me|who\s+(?:can|may|should))\s+" + _GAP + r"{0,1}$"
+    r"|\bwhen(?:ever)?\s+(?:i|we|you)\s+(?:(?:do|next|first|always|usually|(?:try|want|need)\s+to)\s+)?$"
+    r"|(?:(?:^|[.!?;:,\n])\s*|\b(?:and|about|on)\s+)(?:how(?!\s+about)|why(?!\s+not)|what|when\s+(?:to|do|does|did|will|would|should|can)|explain|describe)\b\s*" + _GAP + r"{0,5}$", re.I)
+_VOID_AFTER = _LazyRe(
+    r"^\S*\s+(?:yapma|etme|atma|kullanma|çalıştırma|açma|oluşturma)(?:yın|yin|yınız|yiniz)?\b"
+    r"|^\S*\s+(?:edilme|atılma|yapılma|olma|açılma|oluşturulma|kullanılma)s[ıi]n\b"
+    r"|^\S*\s+(?:istemiyorum|istemem|gerekmez|gerekmiyor|gerek\s+yok|yok|yasak)\b"
+    r"|^(?:\s+(?!(?:if|while|when|because|unless|since|as)\b)[\w'/-]+){0,4}\s+(?:is|are)\s+"
+    r"(?:not\s+(?:allowed|permitted)|forbidden|prohibited|banned|disallowed|disabled|blocked)\b"
+    r"|^\S*\s+(?:nedir|ne\s+(?:yapar|demek|işe)|nasıl|neden|niye|niçin)\b"
+    r"|^\S*\s+\w+[dt][ıiuü](?:n|niz|nız|nuz|nüz|k|m|ler|lar)?\s+m[ıiuü]\b"
+    r"|^\S*(?:\s+(?!sonra|ve\b)\w+)?\s+ben\s+(?:yap|ed|at|halled)(?:[ae]r|[ae]ca[gğ])[ıi]m\b"
+    r"|^\s+(?:is\s+|are\s+)?(?:fail|broken|crash|hang|error|hata)\w*"
+    r"|^(?:\s+[\w'-]+){1,3}\s+(?:myself|later|tomorrow)\b", re.I)
+_VERB = _LazyRe(r"\b(?:git|commit|komit|push|npm|pnpm|yarn|bun|wrangler|deploy|run|execute|prod|canlıya)", re.I)
+
+
+def _asked(rx: "_LazyRe", text: str) -> bool:
+    """Does `rx` match somewhere as a request (see _VOID_BEFORE / _VOID_AFTER)?"""
+    for m in rx.finditer(text):
+        verb = _VERB.search(m.group(0))
+        start = m.start() + (verb.start() if verb else 0)     # a lead word ("and commit") belongs to what comes before
+        if _VOID_BEFORE.search(text[max(0, start - 120):start]):
+            continue
+        if re.match(r"[\w']*l[ae]m[ae](?:y[ıi]n\w*|d[ae]n)?\b", text[start:]):
+            continue                                          # "stashleme", "stashlemeden"
+        end = re.match(r"(?:git\s+)?[\w-]+", text[start:])
+        ends = {m.end(), start + end.end()} if end else {m.end()}
+        if any(_VOID_AFTER.search(text[e:e + 80]) for e in ends):
+            continue
+        return True
+    return False
+
+
+# ordinary words of a product, not of a repository: "push button", "push to talk", "commit to this approach"
+_OTHER_SENSE = _LazyRe(
+    r"\b(?:web|array|list|stack)[\s-]+push\b|\bpush\s+(?:the\s+)?(?:buttons?|keys?|doors?|apis?|events?|bar)\b"
+    r"|\bpush[\s-]+to[\s-]+(?:talk|refresh|start|open|exit)\b"
+    r"|\bthe\s+push\b[^.!?\n]{0,30}?\bfail\w*"
+    r"|\bcommit\s+to\s+(?:\w+\s+){0,3}?(?:approach|design|plan|idea|decision|direction|solution|deadline|date)\b"
+    r"|\bgit\s+(?:commit|push)\s+(?:komut\w*\s+hata|fail|error|hata)\w*", re.I)
+
+
 def git_grants(prompt: str) -> List[str]:
-    text = _lower(prompt)
+    text = _OTHER_SENSE.sub(" - ", _lower(prompt))
     cats: Set[str] = set()
     if text.strip().startswith(("/orkestra:ship", "/orkestra-ship")):         # Claude Code / Cursor skill names
         cats |= {"commit", "push"}
     if text.strip().startswith(("/orkestra:rollback", "/orkestra-rollback")):
         cats.add("discard")
 
-    commit_ok = bool(_COMMIT_POS.search(text)) and not _COMMIT_NEG.search(text)
+    commit_ok = _asked(_COMMIT_POS, text) and not _COMMIT_NEG.search(text)
     push_neg = [m for m in _PUSH_NEG.finditer(text) if not re.search(r"force[\s-]*$", text[:m.start()])]
-    push_ok = bool(_PUSH_POS.search(text)) and not push_neg
+    push_ok = _asked(_PUSH_POS, text) and not push_neg
     if _QUESTION_TAIL.search(text):
         q = _QUESTION_TAIL.search(text).group(0).lower()  # type: ignore[union-attr]
         if q.startswith(("commit", "komit")):
@@ -108,7 +177,10 @@ def git_grants(prompt: str) -> List[str]:
         commit_ok = False
     for m in _NEG_EN.finditer(text):
         verb = m.group(3).lower()
-        if verb == "commit":
+        both = re.match(r"\s*(?:and|or|nor|&|/|\+)\s*(?:commit|push)\b", text[m.end():])
+        if both:                                        # "don't commit and push" refuses both
+            commit_ok = push_ok = False
+        elif verb == "commit":
             commit_ok = False
         elif verb == "push":
             push_ok = False
@@ -120,25 +192,25 @@ def git_grants(prompt: str) -> List[str]:
         cats.add("commit")
     if push_ok:
         cats.add("push")
-        if _FORCE.search(text):
+        if _asked(_FORCE, text):
             cats.add("force")
     if _AMEND.search(text) and (commit_ok or re.search(r"\bamend\w*\s+(the\s+)?(last\s+)?commit|son\s+commit'?i\s+amend", text)):
         cats |= {"amend", "commit"}
-    if _STASH.search(text):
+    if _asked(_STASH, text):
         cats.add("stash")
-    if _HARD_RESET.search(text):
+    if _asked(_HARD_RESET, text):
         cats.add("hard_reset")
-    if _BRANCH.search(text):
+    if _asked(_BRANCH, text):
         cats.add("branch")
-    if _PR.search(text):
+    if _asked(_PR, text):
         cats.add("pr")
-    if _GH_WRITE.search(text):
+    if _asked(_GH_WRITE, text):
         cats.add("gh_write")
-    if _DISCARD.search(text):
+    if _asked(_DISCARD, text):
         cats.add("discard")
-    if _SYNC.search(text):
+    if _asked(_SYNC, text):
         cats.add("sync")
-    if _TAG.search(text):
+    if _asked(_TAG, text):
         cats.add("tag")
     return sorted(cats)
 
@@ -167,7 +239,7 @@ def deploy_requested(prompt: str) -> bool:
     text = _lower(prompt)
     if not text or _DEPLOY_NEG.search(text):
         return False
-    return bool(_DEPLOY_POS.search(text))
+    return _asked(_DEPLOY_POS, text)
 
 
 # --- control words: what the USER says to let a chat that does not drive a run change it (guards.ownership_guard)

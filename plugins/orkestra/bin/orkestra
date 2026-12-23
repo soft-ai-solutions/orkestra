@@ -33,6 +33,11 @@ if sys.version_info < (3, 9):
                      % sys.version.split()[0])
     sys.exit(2)
 
+if __name__ == "__main__" and os.name == "posix" and sys.getfilesystemencoding().lower() not in ("utf-8", "utf8"):
+    # An ASCII or Latin-1 locale with UTF-8 mode off: a non-English path would come in as undecodable bytes that cannot be
+    # saved. Start over in UTF-8 mode (it makes the file system encoding UTF-8, so this happens once).
+    os.execve(sys.executable, [sys.executable] + sys.argv, dict(os.environ, PYTHONUTF8="1"))
+
 from orkestra_core.cli import main  # noqa: E402
 
 if __name__ == "__main__":

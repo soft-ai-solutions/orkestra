@@ -6,6 +6,7 @@ Never blocks: every write is best-effort and size-bounded; secrets-looking value
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -29,12 +30,17 @@ HIDDEN_KINDS = ("end",)
 ASIDE_KINDS = ("end", "nudge", "handback", "agent_done", "status", "perm_wait", "api_error", "loop")    # never hide an open question / never count as progress
 KEEP_LINES = 1200
 SYNTHETIC_PROMPT_PREFIXES = ("<agent-message", "<task-notification", "[Subagent hand-back]")
-_MASK = re.compile(r"(?i)((?:token|secret|password|passwd|api[_-]?key|authorization)\s*[=:]\s*(?:bearer\s+)?"
-                   r"|bearer\s+)([^\s'\"]+)")
+# name = value / "name": "value" / Authorization: <scheme> value / --name value / scheme://user:value@host. A quoted value is
+# masked up to its closing quote; a quote that closes the text around the name (`grep "token:" f`) is not a value.
+_MASK = re.compile(r"""(?i)((?:token|secret(?:[_-]?access)?[_-]?key|secret|password|passwd|api[_-]?key|authorization)"""
+                   r"""\\?["']?\s*[=:]\s*(?:(?:bearer|basic|digest|token)\s+)?"""
+                   r"""|bearer\s+|--(?:token|password|passwd|secret|api-key)\s+(?!-))"""
+                   r"""(?:(\\?(["']))[^\s;|&)'"](?:(?!\3)[^\\]|\\(?!\3).)*|[^\s'"]+)""")
+_MASK_URL = re.compile(r"""(://[^\s/:@'"]*:)[^\s/@'"]+(?=@)""")
 
 
 def _mask(text: str) -> str:
-    return _MASK.sub(lambda m: m.group(1) + "***", text)
+    return _MASK_URL.sub(r"\1***", _MASK.sub(lambda m: m.group(1) + (m.group(2) or "") + "***", text))
 
 
 def _rel(project: Path, p: str) -> str:
@@ -105,11 +111,39 @@ def record(project: Path, run_id: str, ev: Dict[str, Any], kind: str, extra: str
         # (only a rotation excludes them). Short wait, then append unlocked: never hold a hook up.
         with file_lock(path, timeout=1.0, on_timeout="proceed", shared=True):
             with open(path, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                fh.write(_row_line(row) + "\n")
         if path.stat().st_size > MAX_BYTES:
             _rotate(path)
     except Exception:
         pass
+
+
+def _row_line(row: Dict[str, Any]) -> str:
+    """One row as JSON. Half an emoji (hosts cut text by UTF-16 unit) cannot be UTF-8: that row is written \\u-escaped."""
+    text = json.dumps(row, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(row)
+    return text
+
+
+def parse_rows(text: str) -> List[Dict[str, Any]]:
+    """The rows of a piece of activity.jsonl. Only a newline ends a row (str.splitlines also splits at U+2028 / U+0085, which
+    a row may carry as text). A time that is not a finite number becomes 0: one damaged row must not stop a reader."""
+    out = []
+    for line in text.split("\n"):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        ts = row.get("ts")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts):
+            row["ts"] = 0.0
+        out.append(row)
+    return out
 
 
 def _rotate(path: Path) -> None:
@@ -117,7 +151,7 @@ def _rotate(path: Path) -> None:
     above MAX_BYTES, which would rotate it again on every append); move the older rows to activity.1.jsonl instead of
     dropping them."""
     with file_lock(path):
-        all_lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        all_lines = [ln for ln in path.read_text(encoding="utf-8", errors="ignore").split("\n") if ln]
         budget, kept, size = MAX_BYTES * 3 // 4, 0, 0
         for line in reversed(all_lines):
             n = len(line.encode("utf-8")) + 1
@@ -242,18 +276,9 @@ def read_rows(project: Path, run_id: str, max_bytes: int = 96 * 1024) -> List[Di
             data = fh.read().decode("utf-8", "ignore")
     except OSError:
         return []
-    lines = data.splitlines()
-    if size > max_bytes and lines:
-        lines = lines[1:]                              # first line is probably cut
-    out = []
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(row, dict):
-            out.append(row)
-    return out
+    if size > max_bytes:
+        data = data.partition("\n")[2]                 # first line is probably cut
+    return parse_rows(data)
 
 
 def visible(rows: List[Dict[str, Any]], n: int = 12) -> List[Dict[str, Any]]:
@@ -314,8 +339,10 @@ def _agents_load(path: Path) -> Dict[str, Any]:
     data = read_json(path, default={}) or {}
     if not isinstance(data, dict):
         data = {}
-    data.setdefault("pending", {})
-    data.setdefault("seen", {})
+    for name in ("pending", "seen", "reports_due"):     # entries of another shape (hand-edited, half written) are dropped
+        if name in data or name != "reports_due":
+            found = data.get(name)
+            data[name] = {k: v for k, v in found.items() if isinstance(v, dict)} if isinstance(found, dict) else {}
     return data
 
 

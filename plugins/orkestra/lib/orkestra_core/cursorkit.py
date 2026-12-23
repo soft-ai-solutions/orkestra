@@ -182,13 +182,14 @@ def strip_hooks(doc: Any) -> Dict[str, Any]:
             hooks[event] = rest
         else:
             hooks.pop(event)
-    doc["hooks"] = hooks
+    if hooks or "hooks" in doc:
+        doc["hooks"] = hooks
     return doc
 
 
 def _read_json(p: Path) -> Any:
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        return json.loads(p.read_text(encoding="utf-8-sig"))        # a BOM (Windows editors) is not corruption
     except (OSError, ValueError):
         return None
 
@@ -211,6 +212,8 @@ def _write_hooks(hp: Path, doc: Dict[str, Any], actions: List[str], dry: bool) -
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + f".{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        if target.exists():
+            shutil.copymode(target, tmp)            # a file the user keeps private stays private
         fh.write(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     replace_file(tmp, target)
 

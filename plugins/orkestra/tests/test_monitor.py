@@ -181,9 +181,9 @@ class Dashboard(FlowBase):
             url = f"http://127.0.0.1:{port}"
             for _ in range(50):
                 try:
-                    body = urllib.request.urlopen(url + "/api/runs", timeout=2).read()
+                    body = urllib.request.urlopen(url + "/api/runs", timeout=10).read()
                     break
-                except (urllib.error.URLError, ConnectionError):
+                except OSError:                 # refused while it starts, or slow on a busy machine
                     time.sleep(0.1)
             else:
                 self.fail("dashboard did not start")

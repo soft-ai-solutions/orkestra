@@ -48,6 +48,8 @@ diffs in a target project (those playbooks live under `plugins/orkestra/skills/`
   stolen token.
 - The browser workbench keeps the token in page memory only (not URL, not persistent browser storage). It is not a
   boundary against other local programs.
+- The dashboard and the workbench refuse to be shown inside another page's frame (`X-Frame-Options: DENY`), so no site
+  can lay its own buttons over Pause, Abort or Cancel. Open them in a normal browser tab.
 - Telegram / webhook integrations share that trust model: one bot token has one consumer; do not reuse a token
   already polled elsewhere (see CONTRIBUTING).
 

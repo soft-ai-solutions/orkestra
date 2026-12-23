@@ -29,6 +29,7 @@ import re
 import string
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
@@ -92,6 +93,13 @@ def _from_os(env: Optional[Dict[str, str]], posix: Dict[str, str]) -> Optional[s
 
 
 _config_cache: Dict[str, Tuple[Any, Optional[str]]] = {}
+_SETTLED_NS = 1_000_000_000
+
+
+def settled(stt: os.stat_result) -> bool:
+    """May what was read from this file be cached under its mtime? Not while the file is brand new: file systems stamp
+    in steps of several milliseconds, so a second write right after the first can carry the same mtime."""
+    return abs(time.time_ns() - stt.st_mtime_ns) > _SETTLED_NS
 
 
 def _config_lang() -> Optional[str]:
@@ -99,9 +107,10 @@ def _config_lang() -> Optional[str]:
     missing file). Cached per file mtime: hooks call this on every message."""
     path = Path(os.environ.get("ORKESTRA_HOME") or "~/.orkestra").expanduser() / "config.json"
     try:
-        stamp: Any = (path.stat().st_mtime_ns, path.stat().st_size)
+        stt = path.stat()
     except OSError:
         return None
+    stamp: Any = (stt.st_mtime_ns, stt.st_size)
     hit = _config_cache.get(str(path))
     if hit and hit[0] == stamp:
         return hit[1]
@@ -112,7 +121,8 @@ def _config_lang() -> Optional[str]:
         value = normalize(data.get("lang")) if isinstance(data, dict) else None
     except Exception:
         value = None
-    _config_cache[str(path)] = (stamp, value)
+    if settled(stt):
+        _config_cache[str(path)] = (stamp, value)
     return value
 
 

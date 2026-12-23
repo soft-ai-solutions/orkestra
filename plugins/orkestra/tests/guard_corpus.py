@@ -914,7 +914,10 @@ class Sandbox:
     """A throw-away project + ORKESTRA_HOME + HOME under one temp dir; fills the {P}/{O}/{H}/{U}/{PLUG} placeholders."""
 
     def __init__(self):
-        self.root = Path(os.path.realpath(tempfile.mkdtemp(prefix="orkestra-corpus-")))
+        self.tmp = os.path.realpath(tempfile.gettempdir())
+        if self.tmp in ("/tmp", "/private/tmp") and os.access("/var/tmp", os.W_OK):
+            self.tmp = "/var/tmp"                   # events run in /tmp itself: the project must not be inside it (Linux)
+        self.root = Path(os.path.realpath(tempfile.mkdtemp(prefix="orkestra-corpus-", dir=self.tmp)))
         self.P, self.O, self.H, self.U = (self.root / n for n in ("ws/proj", "outside", "home", "user"))
         for d in (self.P / "src", self.P / ".git", self.P / ".orkestra/runs/001-x", self.P / ".orkestra/features/001-x",
                   self.O, self.H / "sessions", self.U / ".ssh"):
@@ -940,7 +943,7 @@ class Sandbox:
     def __enter__(self):
         self._env = dict(os.environ)
         os.environ.update(ORKESTRA_HOME=str(self.H), ORKESTRA_WORKSPACE=str(self.root / "ws"), HOME=str(self.U),
-                          ORKESTRA_NO_DAEMON="1")
+                          ORKESTRA_NO_DAEMON="1", TMPDIR=self.tmp)
         for k in ("ORKESTRA_HEADLESS", "CLAUDE_PLUGIN_ROOT", "ORKESTRA_LANG"):
             os.environ.pop(k, None)
         return self

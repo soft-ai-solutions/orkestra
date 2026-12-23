@@ -30,6 +30,13 @@ ARTIFACT_DIR_NAMES = frozenset({
     ".ruff_cache",
 })
 
+# `coverage` is also an ordinary word (an insurance app's src/coverage/): such a folder goes only when git ignores it or
+# a coverage tool left one of its files in it.
+_COVERAGE_FILES = frozenset({
+    "lcov.info", "lcov-report", "coverage-final.json", "coverage-summary.json", "clover.xml", "coverage.xml",
+    "cobertura.xml", "cobertura-coverage.xml", ".resultset.json", ".last_run.json", "prettify.js",
+})
+
 # Never enter / delete these (even if a child matched an artifact name).
 PROTECTED_DIR_NAMES = frozenset({
     ".git",
@@ -110,6 +117,35 @@ def _node_modules_android_builds(root: Path) -> List[Path]:
     return out
 
 
+def _generated_only(root: Path, found: List[Path]) -> List[Path]:
+    """`found` without folders that hold work: files committed to git, or a source folder that is merely called
+    `coverage`."""
+    from . import snapshot as S             # late: only a clean-up asks git
+    rels = {p: p.relative_to(root).as_posix() for p in found if is_relative_to(p, root)}
+    tracked: List[str] = []
+    ignored: set = set()
+    names = list(rels.values())
+    for i in range(0, len(names), 50):
+        part = names[i:i + 50]
+        rc, out = S._git(root, "--literal-pathspecs", "ls-files", "-z", "--", *part, binary=True)
+        tracked += out.decode("utf-8", "replace").split("\0") if rc == 0 else []
+        rc, out = S._git(root, "check-ignore", "-z", "--stdin", binary=True,
+                         stdin=b"".join(n.encode("utf-8", "replace") + b"\0" for n in part))
+        ignored.update(out.decode("utf-8", "replace").split("\0") if rc == 0 else [])
+    keep: List[Path] = []
+    for p, rel in rels.items():
+        if any(t.startswith(rel + "/") for t in tracked):
+            continue
+        if p.name == "coverage" and rel not in ignored:
+            try:
+                if not _COVERAGE_FILES & {x.name for x in p.iterdir()}:
+                    continue
+            except OSError:
+                continue
+        keep.append(p)
+    return keep
+
+
 def discover_artifacts(project: Path) -> List[Path]:
     """Absolute paths of regenerable artifact trees under `project` (deduplicated, deepest-first)."""
     root = project.resolve()
@@ -123,7 +159,8 @@ def discover_artifacts(project: Path) -> List[Path]:
             break
         here = Path(dirpath)
         # Prune protected
-        dirnames[:] = [d for d in dirnames if d not in PROTECTED_DIR_NAMES]
+        # (a symlink is not output of a tool: deleting "it" would delete the folder it points to)
+        dirnames[:] = [d for d in dirnames if d not in PROTECTED_DIR_NAMES and not (here / d).is_symlink()]
         try:
             rel = _posix(here.relative_to(root))
         except ValueError:
@@ -171,7 +208,7 @@ def discover_artifacts(project: Path) -> List[Path]:
         if len(selected) >= MAX_REMOVE:
             break
     # delete deepest first so parents are not removed before children when nested (should not nest)
-    return sorted(selected, key=lambda p: len(_posix(p)), reverse=True)
+    return sorted(_generated_only(root, selected), key=lambda p: len(_posix(p)), reverse=True)
 
 
 def clean_project(project: Path, *, dry_run: bool = False) -> Dict[str, Any]:

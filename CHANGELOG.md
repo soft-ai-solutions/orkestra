@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+### Audit of the whole code base (December 2026)
+Every defect below was reproduced first and has a test that fails without the fix (`test_audit_*.py`, `index.test.js`).
+- **Guards, stricter:** text that only looks like a heredoc (`echo "a << b"`) no longer hides the lines after it, and a
+  body read by a shell is checked. Commands behind wrappers (`time -p`, `env -S`, `npm exec`, `git.exe`), a `cd` inside
+  a subshell, `find -delete` / `-exec`, more ways to read a secret file (`cat .env*`, `git show HEAD:.env`, inline Python
+  or Node), more write targets (`curl -o`, `tar -C`, `sed -Ei`) and more publish commands (`wrangler pages deploy`,
+  `cargo publish`, `./deploy.sh`) are now seen. Copilot's and VS Code's own file tools reach the file guards.
+- **Guards, fewer false refusals:** searching for the text `.env` in other files, `--exclude=.env`, `git push --help` and
+  similar reads are allowed.
+- **Permission words:** a refusal, a question or a statement grants nothing ("don't open a PR", "commit edilmesin",
+  "force push yasak", "git push is not allowed here"). "force push" as an order works, as the guard's hint says, and
+  "neden commitlemedin, commitle" grants the commit it asks for.
+- **Rollback:** goes back to the commit the run started from, treats symlinks as links, keeps the exec bit, and never
+  deletes a file that was only taken out of the index or whose start is unknown.
+- **`git status` failures are errors, not "nothing changed":** `start`, `gate verify`, the review and deliver checks,
+  `changes`, `diff` and `rollback` stop and say so.
+- **Gates:** a background process that keeps the output open no longer hangs the runner, two gates with one name are
+  both compared, a baseline run again after edits cannot lower the bar, a file deleted after the last verify needs a new
+  one, and new dependencies are found in more `pyproject.toml` and `go.mod` forms.
+- **Runs:** `phase next` refuses on a paused, blocked or closed run, a dependency cycle in a plan is reported, closing an
+  old run leaves the current one registered, and clean-up spares source folders named `coverage`, committed files and
+  the targets of symlinks.
+- **Dashboard and watchdog:** one damaged run no longer hides the others, `max_auto_resumes: 0` means never, more kinds
+  of secrets are masked in the activity log, and the pages cannot be framed by another site (`X-Frame-Options: DENY`).
+- **Bridge:** two replies at the same moment start one agent, a reply that cannot start leaves the job answerable, a
+  blocked or paused job can be answered and cancelled, a damaged job file does not stop the bridge, and the token file is
+  private from its first byte. The page keeps focus and scroll while it refreshes.
+- **Linux and Windows:** the CLI works in an ASCII or Latin-1 locale with non-English paths, and output of other programs is
+  read as UTF-8 on Windows. `orkestra run --engine claude --model x` names the wrong option even when that engine is missing.
+- **Quick second writes are seen:** the language setting and the job list were cached by file time alone, so a second
+  save within the same clock step could stay invisible (seen on Linux). A file that is less than a second old is read again.
+- **CI:** Python 3.9 jobs run on an Ubuntu image that still has it, every test module runs in a process of its own
+  (`tests/run_modules.py`), and a module that hangs is stopped and named with the line it hangs on.
+- **More places a command can hide:** `rtk git push`, `echo "git push" | bash` and VS Code's `mcp_<server>_<tool>` names now
+  reach the guards; `git commit --dry-run` is a read. "Don't forget to commit" and "commitlemeyi unutma" are orders,
+  "merge the two functions" is not a git merge.
+- **Your own sites are a setting:** the list of hosts whose `curl … | python3 -c` is not flagged as a download that runs was
+  written into the code for one owner. It is now `own_sites` in `~/.orkestra/config.json` (empty by default).
+- **Gates and evidence:** on Windows the proposed gates use `python`, `gradlew.bat`, `mvnw.cmd` and `Scripts\python`; a gate that
+  runs another command than at the baseline is named (`changed_commands`); two evidence checks with one label in the same
+  second keep both logs; the result of `claude --output-format json --verbose` is read.
+- **Fallback, installers, OpenClaw:** newer usage-limit wordings are recognised, two profiles with one name no longer
+  share a cool-down, merged settings files keep their permissions, uninstall also removes the Pi files, and the login
+  items are valid for any path. Requests that arrive while the OpenClaw notifier drains are no longer lost.
+
 ### Cheaper per-task reviews on M/L runs
 - **`orkestra next` names the reviewer model:** the first review of a task now asks for `model: sonnet` (the reviewer
   starts from one pre-digested `orkestra brief --review` packet), and a task that already failed a review gets

@@ -122,7 +122,7 @@ class TestLangFlag(Base):
         def fake(a):
             seen["env"] = os.environ.get("ORKESTRA_LANG")
             cp = subprocess.run([sys.executable, "-c", "import os; print(os.environ.get('ORKESTRA_LANG'))"],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, encoding="utf-8")
             seen["child"] = cp.stdout.strip()
             return 0
 
@@ -727,7 +727,7 @@ class TestHelp(unittest.TestCase):
         root = tempfile.mkdtemp(prefix="orkestra-guard-")
         self.addCleanup(shutil.rmtree, root, True)
         env = dict(os.environ, TMPDIR_FOR_TEST=root)
-        cp = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+        cp = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8", env=env)
         self.assertEqual((cp.returncode, cp.stdout.strip()), (0, "ok"), cp.stderr)
 
     def test_the_guard_parser_does_not_call_the_catalog(self):

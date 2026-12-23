@@ -83,7 +83,7 @@ def _local_baseline(run_dir: Path, base: Dict[str, Any], edits: Dict[str, Any], 
 
 def baseline_contents(project: Path, run_dir: Path, rels: Iterable[str]) -> Dict[str, Optional[str]]:
     """Text of each `rel` before the run (None = did not exist / unknown). The files git has to answer for come from
-    ONE `git cat-file --batch`, not one process per file; the baseline and the edits manifest are read once."""
+    ONE `git cat-file --batch` at the commit the run started from; the baseline and the edits manifest are read once."""
     base = S.load_baseline(run_dir)
     edits = read_json(run_dir / "snapshot" / "edits.json", default={}) or {}
     out: Dict[str, Optional[str]] = {}
@@ -96,7 +96,7 @@ def baseline_contents(project: Path, run_dir: Path, rels: Iterable[str]) -> Dict
             out[rel] = None
             ask_git.append(rel)
     if ask_git and base.get("git"):
-        for rel, blob in S.git_blobs(project, ask_git).items():
+        for rel, blob in S.git_blobs(project, ask_git, base.get("head")).items():
             out[rel] = None if blob is None else blob.decode("utf-8", "replace")
     return out
 

@@ -573,12 +573,12 @@ class TestSelfApproval(Sub):
         pf.write_text(json.dumps(payload))
         run = f'"{sys.executable}" "{helpers.CURSOR_HOOK}" beforeSubmitPrompt < "{pf}"'
         # 1) as the model did it: from its shell, which carries the agent's markers
-        cp = subprocess.run(run, shell=True, capture_output=True, text=True, env=dict(os.environ, **self.shell_env))
+        cp = subprocess.run(run, shell=True, capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, **self.shell_env))
         self.assertEqual(json.loads(cp.stdout), {"continue": True})
         self.assertFalse(self.approved())
         # 2) markers stripped, but still inside the wrapper Cursor puts around an agent command
         wrapper = 'builtin eval "$1" < /dev/null; }; COMMAND_EXIT_CODE=$?'
-        cp = subprocess.run(["/bin/sh", "-c", f'eval "$1"; true  # {wrapper}', "--", run], capture_output=True, text=True)
+        cp = subprocess.run(["/bin/sh", "-c", f'eval "$1"; true  # {wrapper}', "--", run], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(json.loads(cp.stdout), {"continue": True})
         self.assertFalse(self.approved())
         log = (self.home / "logs" / "hooks.log").read_text()
@@ -591,7 +591,7 @@ class TestSelfApproval(Sub):
                              ("sessionEnd", {}), ("stop", {"status": "completed"})):
             pf.write_text(json.dumps(dict(payload, hook_event_name=event, **extra)))
             subprocess.run(f'"{sys.executable}" "{helpers.CURSOR_HOOK}" {event} < "{pf}"', shell=True, capture_output=True,
-                           text=True, env=dict(os.environ, **self.shell_env))
+                           text=True, encoding="utf-8", env=dict(os.environ, **self.shell_env))
         self.assertFalse((self.home / "sessions" / f"cursor-{OTHER}.json").exists())
         self.assertTrue(glob.glob(str(self.home / "cursor" / "turns" / "*.json")))          # the turn was not "ended"
         # 4) the real thing still works: the host's hook process has neither
@@ -725,7 +725,7 @@ class TestQuietChats(helpers.Sandbox):
                 "sys.stdout.write('\\n' + json.dumps(sorted(m for m in sys.modules if m in ('dispatch', 'orkestra_core.guards', "
                 "'orkestra_core.shellparse', 'orkestra_core.runs'))))\n")
         cp = subprocess.run([sys.executable, "-c", code, str(helpers.PLUGIN / "hooks"), event], input=json.dumps(payload),
-                            capture_output=True, text=True, env=dict(os.environ))
+                            capture_output=True, text=True, encoding="utf-8", env=dict(os.environ))
         self.assertEqual(cp.returncode, 0, cp.stderr)
         answer, modules = cp.stdout.rsplit("\n", 1)
         return json.loads(answer), json.loads(modules)
@@ -1011,10 +1011,10 @@ class TestCursorKitEdges(helpers.Sandbox):
         self.assertTrue(os.path.exists(self.CK._python()))
         code = "import sys; sys.path.insert(0, sys.argv[1]); from orkestra_core import cursorkit as C; print(C._python())"
         venv = self.tmp / "venv"
-        cp = subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], capture_output=True, text=True)
+        cp = subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], capture_output=True, text=True, encoding="utf-8")
         if cp.returncode != 0:
             self.skipTest("venv module not available here")
-        out = subprocess.run([str(venv / "bin" / "python3"), "-c", code, str(helpers.LIB)], capture_output=True, text=True)
+        out = subprocess.run([str(venv / "bin" / "python3"), "-c", code, str(helpers.LIB)], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertNotIn(str(venv), out.stdout)
 

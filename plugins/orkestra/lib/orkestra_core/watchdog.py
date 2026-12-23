@@ -48,58 +48,65 @@ def _state_path() -> Path:
 
 
 def _open_runs() -> List[Dict[str, Any]]:
-    from .monitor import _project_dirs            # discovery only (no usage / transcript reading)
+    from .monitor import _project_dirs, _run_dirs  # discovery only (no usage / transcript reading)
     out = []
     for proj in _project_dirs(paths.workspace_root()):
-        rdir = paths.runs_dir(proj)
-        if not rdir.is_dir():
-            continue
-        for d in sorted(rdir.iterdir()):
+        for d in _run_dirs(proj):
             st = read_json(d / "state.json")
-            if isinstance(st, dict) and st.get("status") in ST.OPEN_STATUSES and st.get("run_id"):
+            if isinstance(st, dict) and st.get("status") in ST.OPEN_STATUSES and st.get("run_id") \
+                    and isinstance(st["run_id"], str):
                 out.append({"project": proj, "state": st, "dir": d})
     return out
 
 
 def damaged_runs() -> List[Dict[str, Any]]:
     """Runs whose state.json exists but is unreadable (they used to vanish from the scan silently)."""
-    from .monitor import _project_dirs
+    from .monitor import _project_dirs, _run_dirs
     out = []
     for proj in _project_dirs(paths.workspace_root()):
-        rdir = paths.runs_dir(proj)
-        if not rdir.is_dir():
-            continue
-        for d in sorted(rdir.iterdir()):
-            if d.is_dir() and not ST.is_aside_copy(d.name) and ST.is_damaged(d):
+        for d in _run_dirs(proj):
+            if not ST.is_aside_copy(d.name) and ST.is_damaged(d):
                 out.append({"project": proj, "run_id": d.name, "dir": d, "has_prev": (d / "state.json.prev").is_file()})
     return out
 
 
-def scan(now: Optional[float] = None, cfg: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+def scan(now: Optional[float] = None, cfg: Optional[Dict[str, Any]] = None,
+         failed: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """One view per open run. A run whose state has another shape than expected (hand-edited, half written) goes to `failed`:
+    it must not end the scan of every other run."""
     now = time.time() if now is None else now
     cfg = cfg or paths.global_config()
     wd = T.wd_cfg(cfg)
     views = []
     for item in _open_runs():
-        proj, st = item["project"], item["state"]
-        rid = st["run_id"]
-        rows = A.read_rows(proj, rid)
-        pending = A.agents_pending(proj, rid, max_age=float(wd["agent_max_minutes"]) * 60, now=now)
         try:
-            mtime = (item["dir"] / "state.json").stat().st_mtime
-        except OSError:
-            mtime = 0.0
-        stall = T.classify(st, rows, pending, now=now, wd=wd, state_mtime=mtime,
-                           reports_due=A.agents_reports_due(proj, rid, max_age=3600.0, now=now) or None)   # none: row-based
-        try:
-            nxt = T.next_lines(T.next_action(proj, st, deep=False, now=now))[0]
+            views.append(_scan_run(item, now, wd))
         except Exception:
-            nxt = ""
-        sessions = ST.run_sessions(proj, rid)
-        views.append({"project": str(proj), "project_name": proj.name, "run_id": rid, "title": st.get("title", ""),
-                      "phase": st.get("phase"), "status": st.get("status"), "mode": st.get("mode"), "stall": stall,
-                      "next": nxt, "sessions": [{"id": s["id"], "age": s["age"]} for s in sessions]})
+            if failed is not None:
+                failed.append({"project": item["project"], "run_id": item["dir"].name, "dir": item["dir"],
+                               "has_prev": (item["dir"] / "state.json.prev").is_file()})
     return views
+
+
+def _scan_run(item: Dict[str, Any], now: float, wd: Dict[str, Any]) -> Dict[str, Any]:
+    proj, st = item["project"], item["state"]
+    rid = st["run_id"]
+    rows = A.read_rows(proj, rid)
+    pending = A.agents_pending(proj, rid, max_age=float(wd["agent_max_minutes"]) * 60, now=now)
+    try:
+        mtime = (item["dir"] / "state.json").stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    stall = T.classify(st, rows, pending, now=now, wd=wd, state_mtime=mtime,
+                       reports_due=A.agents_reports_due(proj, rid, max_age=3600.0, now=now) or None)   # none: row-based
+    try:
+        nxt = T.next_lines(T.next_action(proj, st, deep=False, now=now))[0]
+    except Exception:
+        nxt = ""
+    sessions = ST.run_sessions(proj, rid)
+    return {"project": str(proj), "project_name": proj.name, "run_id": rid, "title": st.get("title", ""),
+            "phase": st.get("phase"), "status": st.get("status"), "mode": st.get("mode"), "stall": stall,
+            "next": nxt, "sessions": [{"id": s["id"], "age": s["age"]} for s in sessions]}
 
 
 def renotify_due(count: int, last: float, now: float, base: float) -> bool:
@@ -145,7 +152,7 @@ def _message(v: Dict[str, Any]) -> str:
 def _macos_notify(title: str, text: str) -> None:
     if sys.platform != "darwin" or not shutil.which("osascript"):
         return
-    esc = lambda x: x.replace("\\", "\\\\").replace('"', '\\"')[:230]  # noqa: E731
+    esc = lambda x: x[:230].replace("\\", "\\\\").replace('"', '\\"')  # noqa: E731  (cut first: half an escape is a syntax error)
     try:
         subprocess.run(["osascript", "-e", f'display notification "{esc(text)}" with title "{esc(title)}"'],
                        capture_output=True, timeout=10)
@@ -268,6 +275,14 @@ def _claude_bin() -> Optional[str]:
     return None
 
 
+def resume_cap(wd: Dict[str, Any]) -> int:
+    """`watchdog.max_auto_resumes`; 0 means never (it used to read as "not set" and became 3)."""
+    try:
+        return max(0, int(wd.get("max_auto_resumes", 3)))
+    except (TypeError, ValueError):
+        return 3
+
+
 def resume_decision(v: Dict[str, Any], cfg: Dict[str, Any], book: Dict[str, Any], now: float) -> Dict[str, Any]:
     """Pure decision (unit-tested): may this run be continued automatically right now?"""
     wd = T.wd_cfg(cfg)                              # includes the user's auto_resume / max_auto_resumes / lease_seconds
@@ -288,7 +303,9 @@ def resume_decision(v: Dict[str, Any], cfg: Dict[str, Any], book: Dict[str, Any]
     lease = float(wd.get("lease_seconds") or 120)
     if v["sessions"][0]["age"] < lease:
         return {"resume": False, "why": f"session heartbeat is {v['sessions'][0]['age']} s old (lease {int(lease)} s)"}
-    limit = int(wd.get("max_auto_resumes") or 3)
+    limit = resume_cap(wd)
+    if not limit:
+        return {"resume": False, "why": "max_auto_resumes=0 — notification only"}
     if rec["count"] >= limit:
         return {"resume": False, "why": f"auto-resume limit reached ({limit}) — needs you", "limit": True}
     pause = BACKOFF_MINUTES[min(rec["count"] - 1, len(BACKOFF_MINUTES) - 1)] * 60 if rec["count"] else 0
@@ -391,7 +408,8 @@ def main(once: bool = True, as_json: bool = False, dry_run: bool = False, quiet:
     now = time.time() if now is None else now
     cfg = paths.global_config()
     wd = T.wd_cfg(cfg)
-    views = scan(now, cfg)
+    failed: List[Dict[str, Any]] = []
+    views = scan(now, cfg, failed)
     sp = _state_path()
     sp.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -404,7 +422,8 @@ def main(once: bool = True, as_json: bool = False, dry_run: bool = False, quiet:
     book0 = read_json(sp, default={}) or {}
     alive_by_run: Dict[str, bool] = {}
     for v in views:
-        if resume_decision(v, cfg, book0 if isinstance(book0, dict) else {}, now)["resume"]:
+        dec0 = resume_decision(v, cfg, book0 if isinstance(book0, dict) else {}, now)
+        if dec0["resume"] or dec0.get("limit"):
             sids0 = [s["id"] for s in v.get("sessions") or []]
             rkey0 = f"{v['project']}|{v['run_id']}"
             last0 = ((book0.get("resumes") or {}).get(rkey0) or {}).get("pid") if isinstance(book0, dict) else None
@@ -439,12 +458,13 @@ def main(once: bool = True, as_json: bool = False, dry_run: bool = False, quiet:
             sids = [s["id"] for s in v.get("sessions") or []]
             rkey = f"{v['project']}|{v['run_id']}"
             last_pid = (book["resumes"].get(rkey) or {}).get("pid")
-            if dec["resume"]:
+            alive = None
+            if dec["resume"] or dec.get("limit"):   # a spent ladder too: the last attempt may still be at work
                 alive = alive_by_run.get(rkey)
                 if alive is None:                   # the book changed between the two reads: probe now (rare)
                     alive = bool(_bridge_owns(sids) or _process_alive(sids, last_pid))
-                if alive:                           # any mode: a live agent with this session = a second driver
-                    dec = {"resume": False, "why": f"its {EN.session_engine(str(dec.get('session') or ''))} process / "
+                if alive and dec["resume"]:         # any mode: a live agent with this session = a second driver
+                    dec = {"resume": False, "why": f"its {EN.session_engine(str(sids[0] if sids else ''))} process / "
                                                    f"bridge job is still alive — not resumed"}
             v["auto_resume"] = dec
             if dec["resume"] and not dry_run:
@@ -454,7 +474,7 @@ def main(once: bool = True, as_json: bool = False, dry_run: bool = False, quiet:
             elif dec.get("limit"):
                 v["message"] += EN.adapt_text(t("watchdog.auto_resume_limit"),
                                               EN.session_engine(sids[0] if sids else ""))
-                if not dry_run and v.get("status") == "active":
+                if not dry_run and not alive and v.get("status") == "active":
                     exhausted.append((v, sids))
         for k in [k for k in inc if k not in live_keys]:
             inc.pop(k, None)                       # incident over → the next one notifies again immediately
@@ -464,7 +484,7 @@ def main(once: bool = True, as_json: bool = False, dry_run: bool = False, quiet:
             write_json_atomic(sp, book)
     # Auto-resume gave up: block the run (outside the book lock) so the dashboard shows "needs a look" instead of
     # "running" for days with nobody driving it. The user's next prompt in the run sets it active again (hookmain).
-    limit = int(wd.get("max_auto_resumes") or 3)
+    limit = resume_cap(wd)
     for v, sids in exhausted:
         reason = EN.adapt_text(t("watchdog.blocked_reason", limit=limit), EN.session_engine(sids[0] if sids else ""))
         _set_run_status(Path(v["project"]), v["run_id"], "blocked", reason)
@@ -497,7 +517,7 @@ def main(once: bool = True, as_json: bool = False, dry_run: bool = False, quiet:
         sys.stdout.write(json.dumps(views, ensure_ascii=False, indent=2, default=str) + "\n")
         return 0
     shown = [v for v in views if not quiet or v["notify"] or v["stall"]["cls"] in NOTIFY_CLASSES]
-    damaged = damaged_runs()
+    damaged = damaged_runs() + failed
     if not views and not damaged and not quiet:
         sys.stdout.write(t("watchdog.no_open_runs") + "\n")
     for d in ([] if quiet else damaged):

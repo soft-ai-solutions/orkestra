@@ -76,7 +76,7 @@ class Fixture(unittest.TestCase):
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.repo)] + list(args), env=self.env(), check=True,
-                              capture_output=True, text=True).stdout
+                              capture_output=True, text=True, encoding="utf-8").stdout
 
     def release(self, *args, lang="en"):
         return subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.repo), "--date", "2026-10-20"] + list(args),
@@ -262,7 +262,7 @@ class TestApply(Fixture):
 class TestShellWrapper(unittest.TestCase):
     def test_release_sh_runs_the_python_helper(self):
         env = dict(os.environ, ORKESTRA_LANG="en")
-        cp = subprocess.run(["sh", str(SH), "--check"], env=env, capture_output=True, text=True, timeout=120)
+        cp = subprocess.run(["sh", str(SH), "--check"], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(cp.returncode, 0, cp.stdout + cp.stderr)
         self.assertIn(__version__, cp.stdout)
 

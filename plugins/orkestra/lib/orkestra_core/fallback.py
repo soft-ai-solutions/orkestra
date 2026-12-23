@@ -27,13 +27,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 from . import engines as EN
+from .util import file_lock, write_text_atomic
 
 DEFAULT_COOLDOWN_MINUTES = 60
 
 # Words the engines print when an account cannot take another turn right now. Transient errors (overloaded, network)
 # are NOT here: the normal stalled/auto-resume ladder handles those on the same profile.
 _LIMIT = re.compile(
-    r"(hit your (?:weekly |daily |monthly |session |5-hour |usage )?limit"
+    r"(hit your (?:[\w'\u2019-]+ ){0,4}limit"        # "... your weekly / Opus / monthly spend / org's monthly usage limit"
     r"|usage limit (?:reached|exceeded)|reached your (?:\w+ )?(?:usage )?limit|limit reached"
     r"|out of (?:extra )?usage|credit balance is too low|quota (?:exceeded|exhausted)"
     r"|please run /login|not logged in|invalid api key|oauth token (?:has )?expired)",
@@ -41,9 +42,12 @@ _LIMIT = re.compile(
 
 
 def chain(cfg: Optional[Mapping[str, Any]]) -> List[Dict[str, Any]]:
-    """The valid profiles of engine.chain, in order, each with a stable `name` and `index`."""
-    raw = (((cfg or {}).get("engine") or {}).get("chain")) or []
+    """The valid profiles of engine.chain, in order, each with a stable, unique `name` (the cooldown book and the
+    failover tell profiles apart by it) and an `index`."""
+    section = (cfg or {}).get("engine") or {}
+    raw = section.get("chain") or []
     out: List[Dict[str, Any]] = []
+    names = set()
     for i, p in enumerate(raw if isinstance(raw, list) else []):
         if not isinstance(p, dict):
             continue
@@ -54,6 +58,14 @@ def chain(cfg: Optional[Mapping[str, Any]]) -> List[Dict[str, Any]]:
         prof = {"name": str(p.get("name") or f"{engine}-{i + 1}"), "engine": engine, "bin": str(p.get("bin") or ""),
                 "config_dir": str(p.get("config_dir") or ""), "model": str(p.get("model") or "")}
         prof["index"] = len(out)
+        base, n = prof["name"], 1
+        while prof["name"] in names:
+            n += 1
+            prof["name"] = f"{base}-{n}"
+        names.add(prof["name"])
+        own = section.get(engine)
+        if not prof["bin"] and isinstance(own, dict) and own.get("bin"):
+            prof["engine_bin"] = str(own["bin"])         # engine.<engine>.bin: where the single-engine path looks
         out.append(prof)
     return out
 
@@ -81,7 +93,7 @@ def resolve_bin(profile: Mapping[str, Any]) -> Optional[str]:
             return raw
         return None
     try:
-        return EN.binary(str(profile.get("engine") or "claude"))
+        return EN.binary(str(profile.get("engine") or "claude"), hint=str(profile.get("engine_bin") or "") or None)
     except EN.EngineError:
         return None
 
@@ -144,14 +156,11 @@ def _read_book(home: Path) -> Dict[str, float]:
 
 def mark_limited(home: Path, profile: Mapping[str, Any], seconds: float, now: Optional[float] = None) -> None:
     now = time.time() if now is None else now
-    book = {k: v for k, v in _read_book(home).items() if v > now}
-    book[str(profile.get("name"))] = now + seconds
     path = _book_path(home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(book, indent=2), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    with file_lock(path, on_timeout="proceed"):         # several jobs (threads) can run out at the same moment
+        book = {k: v for k, v in _read_book(home).items() if v > now}
+        book[str(profile.get("name"))] = now + seconds
+        write_text_atomic(path, json.dumps(book, indent=2))
 
 
 def limited_until(home: Path, profile: Mapping[str, Any], now: Optional[float] = None) -> float:

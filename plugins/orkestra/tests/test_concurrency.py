@@ -106,7 +106,7 @@ class HolderMixin:
                 time.sleep(float(sys.argv[3]))
         '''), encoding="utf-8")
         proc = subprocess.Popen([sys.executable, str(script), LIB, str(target), str(seconds)], stdout=subprocess.PIPE,
-                                text=True)
+                                text=True, encoding="utf-8")
         self.addCleanup(self._reap, proc)
         self.assertEqual(proc.stdout.readline().strip(), "held")
         return proc
@@ -431,7 +431,7 @@ class TestLostUpdates(Base):
             cfg = dict(extra or {}, wid=wid, project=str(self.proj), rid=self.rid, go=str(self.sync / "go"),
                        ready=str(self.sync / f"ready-{wid}"))
             procs.append(subprocess.Popen([sys.executable, str(script), LIB, json.dumps(cfg)], stdout=subprocess.PIPE,
-                                          stderr=subprocess.PIPE, text=True))
+                                          stderr=subprocess.PIPE, text=True, encoding="utf-8"))
         deadline = time.monotonic() + 30
         while len(list(self.sync.glob("ready-*"))) < self.N and time.monotonic() < deadline:
             time.sleep(0.01)
@@ -1039,7 +1039,7 @@ class TestStress(Base):
             cfg = {"wid": wid, "project": str(self.proj), "rid": self.rid, "go": str(sync / "go"),
                    "ready": str(sync / f"ready-{wid}"), "seconds": self.SECONDS, "cap": self.CAP}
             procs.append(subprocess.Popen([sys.executable, str(script), LIB, json.dumps(cfg)], stdout=subprocess.PIPE,
-                                          stderr=subprocess.PIPE, text=True))
+                                          stderr=subprocess.PIPE, text=True, encoding="utf-8"))
         started = time.monotonic()
         while len(list(sync.glob("ready-*"))) < self.WORKERS and time.monotonic() - started < 30:
             time.sleep(0.01)
@@ -1097,7 +1097,7 @@ class TestHooksUnderALockedManifest(HolderMixin, FlowBase):
         payload = {"hook_event_name": "PostToolUse", "session_id": self.sid, "tool_name": "Write",
                    "cwd": str(self.proj), "tool_input": {"file_path": str(self.proj / "calc.py")}}
         subprocess.run([sys.executable, str(helpers.DISPATCH), "PostToolUse"], input=json.dumps(payload),
-                       capture_output=True, text=True, env=dict(os.environ), timeout=30)   # a hang fails, it never blocks
+                       capture_output=True, text=True, encoding="utf-8", env=dict(os.environ), timeout=30)   # a hang fails, it never blocks
         waited = time.monotonic() - started
         self.assertLess(waited, 6.0, "the hook gives up on the lock after its budget instead of waiting for the holder")
         touched = json.loads(target.read_text(encoding="utf-8"))
@@ -1118,7 +1118,7 @@ class TestHooksUnderALockedManifest(HolderMixin, FlowBase):
         os.kill(proc.pid, signal.SIGSTOP)
         started = time.monotonic()
         cp = subprocess.run([sys.executable, str(helpers.DISPATCH), "Stop"], input=json.dumps(event), capture_output=True,
-                            text=True, env=dict(os.environ), timeout=30)
+                            text=True, encoding="utf-8", env=dict(os.environ), timeout=30)
         waited = time.monotonic() - started
         self.assertEqual(cp.returncode, 0, "a hook never fails the host call")
         self.assertLess(waited, 6.0, "the Stop hook gave up on the lock after its budget")
