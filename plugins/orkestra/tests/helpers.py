@@ -36,7 +36,14 @@ def posix_only(reason: str):
 def sh(command: str):
     """A gate command written for `sh`: as it is on POSIX, through Git Bash's `sh` on Windows (cmd.exe reads neither
     `;` nor single quotes)."""
-    return ["sh", "-c", command] if WINDOWS else command
+    if not WINDOWS:
+        return command
+    return ["sh", "-c", command] if '"' in command else f'sh -c "{command}"'
+
+
+def logged_argv(argv: list) -> list:
+    """The argv a fake tool logged about itself. On Windows its `.cmd` twin was called; the script sees its own name."""
+    return [shutil.which(Path(argv[0]).name) or argv[0], *argv[1:]] if WINDOWS else argv
 
 
 if WINDOWS:

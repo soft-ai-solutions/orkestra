@@ -13,7 +13,8 @@ Every defect below was reproduced first and has a test that fails without the fi
 - **Windows:** the first complete CI run there showed defects that are now fixed. Recorded file names always use `/`, so a
   touched file matches what git reports; Git Bash paths (`/tmp/x`, `/dev/null`, `/c/Users/x`) are understood by the
   guards and the risk labels; a gate whose program is missing counts as "could not run"; a state file that is being
-  replaced at that moment is read again instead of failing. Tests that need POSIX facilities are skipped there.
+  replaced at that moment is read again instead of failing; a second dashboard or bridge can no longer take a port that
+  is in use; `orkestra demo` quotes its gate for `cmd.exe`. Tests that need POSIX facilities are skipped there.
 - **Guards, fewer false refusals:** searching for the text `.env` in other files, `--exclude=.env`, `git push --help` and
   similar reads are allowed.
 - **Permission words:** a refusal, a question or a statement grants nothing ("don't open a PR", "commit edilmesin",

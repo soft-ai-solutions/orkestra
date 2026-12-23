@@ -122,6 +122,7 @@ class TestArgv(helpers.Sandbox):
             self.assertEqual(narrow[narrow.index("--context") + 1], "default")
             self.assertNotIn("--context", build({k: v for k, v in self.OPTS.items() if k != "context"}))
 
+    @helpers.posix_only("the CLI is named by the path of a #! script")
     def test_context_is_omitted_when_the_installed_cli_does_not_list_it(self):
         old = fake_cli(self.tmp, "Usage: copilot [options]\n  --model <m>\n  --reasoning-effort <l>")
         EN._cli_help.clear()

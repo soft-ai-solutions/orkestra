@@ -4006,6 +4006,8 @@ def dashboard(project: Optional[Path], port: int, open_browser: bool, replace: b
     import secrets
 
     class Server(ThreadingHTTPServer):
+        allow_reuse_address = os.name != "nt"       # on Windows it would let a second server take a port that is in use
+
         def handle_error(self, request: Any, client_address: Any) -> None:
             if not isinstance(sys.exc_info()[1], ConnectionError):      # the page was closed mid-reply: nothing went wrong
                 super().handle_error(request, client_address)

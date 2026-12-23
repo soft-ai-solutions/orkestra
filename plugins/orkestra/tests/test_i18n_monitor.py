@@ -1158,6 +1158,7 @@ class TestDashboardFreshness(unittest.TestCase):
         with mock.patch.object(sys, "argv", ["-c"]), mock.patch.object(MON.os, "name", "posix"):
             self.assertFalse(MON._can_reexec(), "no script to run again")
 
+    @helpers.posix_only("the dashboard does not restart itself on Windows")
     def test_dashboard_re_executes_itself_after_an_update(self):
         import functools
         script = self.tmp / "orkestra"

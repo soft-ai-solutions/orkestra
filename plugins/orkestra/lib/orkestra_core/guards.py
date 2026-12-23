@@ -162,6 +162,8 @@ def _is_temp_subdir(base: str) -> bool:
     tmpdir = _norm_path_markers(os.environ.get("TMPDIR", ""))
     if tmpdir:
         roots.append(tmpdir.rstrip("/").casefold() + "/")
+        if os.name == "nt":
+            roots.append(_norm_path_markers(os.path.abspath(tmpdir)).casefold() + "/")
     roots.extend(_windows_temp_roots())
     return any(b.startswith(r) and len(b) > len(r) for r in roots)
 
@@ -1757,7 +1759,7 @@ def _is_cursor_agent_scratch(path: str) -> bool:
     n = _norm_path_markers(path).rstrip("/").casefold()
     if n.endswith("/*"):
         n = n[:-2]
-    root = str((Path.home() / ".cursor" / "projects").resolve(strict=False)).casefold()
+    root = _norm_path_markers(str((Path.home() / ".cursor" / "projects").resolve(strict=False))).casefold()
     return n == root or n.startswith(root + "/")
 
 

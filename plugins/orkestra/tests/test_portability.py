@@ -295,7 +295,8 @@ class TestPathShim(TmpCase):
         with mock.patch.dict(os.environ, env, clear=True):
             with self.windows():
                 self.assertEqual(CK.shim_path(), apps / "orkestra")
-            self.assertEqual(CK.shim_path(), Path("~/.local/bin").expanduser() / "orkestra")      # POSIX unchanged
+            if not helpers.WINDOWS:
+                self.assertEqual(CK.shim_path(), Path("~/.local/bin").expanduser() / "orkestra")      # POSIX unchanged
             os.environ["ORKESTRA_SHIM_DIR"] = str(self.shim_dir)
             with self.windows():
                 self.assertEqual(CK.shim_path(), self.shim_dir / "orkestra")                      # the override wins

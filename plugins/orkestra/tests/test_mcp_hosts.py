@@ -93,7 +93,7 @@ class TestMcpHosts(helpers.Sandbox):
     def invocations(self) -> list:
         if not self.log.is_file():
             return []
-        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines() if line]
+        return [helpers.logged_argv(json.loads(line)) for line in self.log.read_text(encoding="utf-8").splitlines() if line]
 
     def adds_for(self, tool: str) -> list:
         found = shutil.which(tool)

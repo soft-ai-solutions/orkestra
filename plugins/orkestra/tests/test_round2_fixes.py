@@ -170,6 +170,7 @@ class TestBranchFromHead(helpers.Sandbox):
 class TestSyntheticEndSurvivesRotation(helpers.Sandbox):
     """DS-3: fastwatch's synthetic `end` row shares the lock activity._rotate holds while it rewrites the file."""
 
+    @helpers.posix_only("the fast watcher and automatic resume are off on Windows")
     def test_a_row_appended_during_a_rotation_is_not_lost(self):
         import threading
         import time

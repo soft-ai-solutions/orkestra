@@ -89,7 +89,7 @@ class TestMcpExec(helpers.Sandbox):
     def invocations(self) -> list:
         if not self.log.is_file():
             return []
-        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines() if line]
+        return [helpers.logged_argv(json.loads(line)) for line in self.log.read_text(encoding="utf-8").splitlines() if line]
 
     def adds(self) -> list:
         return [row[1:] for row in self.invocations() if row[1:3] == ["mcp", "add"]]

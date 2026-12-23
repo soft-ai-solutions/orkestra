@@ -201,7 +201,7 @@ class TestDoctorChecksThePythonTheHooksStart(helpers.Sandbox):
         row = next(ln for ln in self.doctor([only_python]).splitlines() if "python3 on PATH" in ln)
         self.assertTrue(row.startswith("[--]"), row)
         self.assertIn("falls back to", row)
-        self.assertIn(str(exe), row)
+        self.assertIn(str(exe).casefold(), row.casefold())      # Windows answers `python.EXE`
         self.assertNotIn("python3.exe", row)
         none = next(ln for ln in self.doctor([self.tmp / "nowhere"]).splitlines() if "python3 on PATH" in ln)
         self.assertIn("neither `python` nor `py`", none)

@@ -44,6 +44,11 @@ _TEST = ("import os\nimport sys\nimport unittest\n\nsys.path.insert(0, os.path.j
 _PYPROJECT = "[project]\nname = \"greeter\"\ndescription = \"A tiny greeting library used by the orkestra demo\"\n"
 
 
+def _quoted(program: str) -> str:
+    """`program` as one word of a gate command, for the shell that runs it (cmd.exe does not know single quotes)."""
+    return f'"{program}"' if os.name == "nt" else shlex.quote(program)
+
+
 def isolated_env(root: Path, lang: str) -> Dict[str, str]:
     """The environment of every child: all state under `root`, none of the user's homes."""
     # GIT_DIR / GIT_INDEX_FILE (set for git hooks and aliases) would send the demo's commit into the caller's repository
@@ -143,7 +148,7 @@ class Demo:
         cfg = self.proj / ".orkestra" / "config.json"
         data = json.loads(cfg.read_text(encoding="utf-8"))
         data["gates"] = [{"name": "unit", "kind": "test", "timeout": 120, "cwd": ".",
-                          "cmd": f"{shlex.quote(sys.executable)} -m unittest discover -s tests -q"}]
+                          "cmd": f"{_quoted(sys.executable)} -m unittest discover -s tests -q"}]
         cfg.write_text(json.dumps(data), encoding="utf-8")
         request = "greet people in German as well"
         started = self.cli("start", request)

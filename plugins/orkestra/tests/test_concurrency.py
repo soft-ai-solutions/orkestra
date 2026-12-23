@@ -1083,7 +1083,7 @@ class TestStress(Base):
 
         rows = [json.loads(x) for x in (self.rdir / "activity.jsonl").read_text(encoding="utf-8").splitlines() if x]
         self.assertEqual(len(rows), total, "activity rows")
-        self.assertEqual(sorted(ST.active_runs()), sorted(f"/stress/p{i}" for i in range(self.WORKERS)))
+        self.assertEqual(sorted(ST.active_runs()), sorted(str(Path(f"/stress/p{i}")) for i in range(self.WORKERS)))
 
 
 # ---------------------------------------------------------------- hooks degrade instead of hanging

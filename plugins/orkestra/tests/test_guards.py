@@ -162,7 +162,7 @@ class TestReviewFindings(unittest.TestCase):
 
     def test_orkestra_home_protected(self):
         import os
-        home = os.environ.get("ORKESTRA_HOME") or os.path.expanduser("~/.orkestra")
+        home = Path(os.environ.get("ORKESTRA_HOME") or os.path.expanduser("~/.orkestra")).as_posix()
         self.assertTrue(decide(write(home + "/config.json")).denied)
         self.assertTrue(decide(bash(f"echo '{{}}' > {home}/grants/s.json")).denied)
         self.assertTrue(decide(bash("python3 -c \"open('/x/.orkestra/config.json','w').write('{}')\"")).denied)
@@ -293,7 +293,7 @@ class TestRunGuards(unittest.TestCase):
         scratch = str(Path.home() / ".cursor" / "projects" / "example-workspace" / "note.md")
         self.assertFalse(decide(write(scratch), b).denied)
         self.assertFalse(decide(write(scratch, agent="orkestra:reviewer"), b).denied)
-        self.assertFalse(decide(bash(f"echo x > {scratch}"), b).denied)
+        self.assertFalse(decide(bash(f"echo x > {Path(scratch).as_posix()}"), b).denied)
         # The same relaxation does not open another project, a key file, or a recursive delete.
         self.assertTrue(decide(write("/w/other/src/a.ts", agent="orkestra:reviewer"), b).denied)
         self.assertTrue(decide(write(str(Path.home() / ".ssh" / "id_rsa")), b).denied)

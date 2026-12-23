@@ -1595,6 +1595,7 @@ def base_url(cfg: Dict[str, Any]) -> str:
 def make_server(host: str, port: int) -> ThreadingHTTPServer:
     class Server(ThreadingHTTPServer):
         address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        allow_reuse_address = os.name != "nt"       # on Windows it would let a second bridge take a port that is in use
 
         def handle_error(self, request: Any, client_address: Any) -> None:
             if not isinstance(sys.exc_info()[1], ConnectionError):      # the page was closed mid-reply: nothing went wrong
