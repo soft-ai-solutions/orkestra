@@ -894,15 +894,18 @@ class TestHookCpu(Sandbox):
             bare.append(_bare_python_cpu_ms(self.env))
         return statistics.median(old), statistics.median(new), statistics.median(bare)
 
-    def factor(self):
+    BARE_NOMINAL_MS = 22.0      # CPU of `python -c pass` on the machine the budgets were set on; shared runners need 28-35
+
+    def factor(self, bare):
         before = helpers._reference_cpu()
-        return min(helpers.REF_CAP, max(1.0, max(before, helpers._reference_cpu()) / helpers.REF_NOMINAL))
+        return min(helpers.REF_CAP, max(1.0, bare / self.BARE_NOMINAL_MS,
+                                        max(before, helpers._reference_cpu()) / helpers.REF_NOMINAL))
 
     def check(self, label, name, payload, absolute_ms, vs_bare):
         old, new, bare = self.measure(name, payload)
         report = f"{label}: pre-change {old:.1f} ms, now {new:.1f} ms, bare python {bare:.1f} ms"
         print("\n    " + report, file=sys.stderr)
-        self.assertLess(new, absolute_ms * self.factor(), "absolute CPU budget (scaled by the reference loop). " + report)
+        self.assertLess(new, absolute_ms * self.factor(bare), "absolute CPU budget (scaled by the reference loop). " + report)
         if os.environ.get("ORKESTRA_PERF") != "1":
             # The two ratios compare short process runs of a shared CI runner (cold caches, noisy neighbours, CPU
             # frequency steps); they are exact on a quiet machine only. Run them with ORKESTRA_PERF=1.

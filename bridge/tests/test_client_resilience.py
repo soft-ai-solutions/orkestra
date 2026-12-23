@@ -15,6 +15,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 CLIENT = HERE.parent / "orkestra_client.py"
@@ -45,7 +46,8 @@ class Fake:
 
             do_GET = do_POST = _answer
 
-        self.srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+        with mock.patch("socket.getfqdn", return_value="localhost"):        # a DNS question: seconds on some build machines
+            self.srv = ThreadingHTTPServer(("127.0.0.1", port), H)
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
 
     def close(self):

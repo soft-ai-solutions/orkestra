@@ -4003,10 +4003,15 @@ def _busy_outcome(port: int, exc: OSError, open_browser: bool, replace: bool) ->
 def dashboard(project: Optional[Path], port: int, open_browser: bool, replace: bool = False,
               read_only: bool = False) -> int:
     from http.server import ThreadingHTTPServer
+    from socketserver import TCPServer
     import secrets
 
     class Server(ThreadingHTTPServer):
         allow_reuse_address = os.name != "nt"       # on Windows it would let a second server take a port that is in use
+
+        def server_bind(self) -> None:              # HTTPServer also asks DNS for this machine's name: seconds on a slow network
+            TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
 
         def handle_error(self, request: Any, client_address: Any) -> None:
             if not isinstance(sys.exc_info()[1], ConnectionError):      # the page was closed mid-reply: nothing went wrong

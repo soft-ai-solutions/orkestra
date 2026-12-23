@@ -247,6 +247,12 @@ class StateFiles(JobBase):
 
 
 class QuietServer(unittest.TestCase):
+    def test_it_starts_without_asking_dns_for_this_machines_name(self):
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("DNS was asked")):
+            server = B.make_server("127.0.0.1", 0)
+        self.addCleanup(server.server_close)
+        self.assertEqual((server.server_name, server.server_port), server.server_address[:2])
+
     def test_a_page_closed_mid_reply_prints_nothing_but_a_real_error_does(self):
         server = B.make_server("127.0.0.1", 0)
         self.addCleanup(server.server_close)

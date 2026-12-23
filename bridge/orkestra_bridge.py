@@ -55,6 +55,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from typing import Any, Dict, List, Optional
 
 HERE = Path(__file__).resolve().parent
@@ -1596,6 +1597,10 @@ def make_server(host: str, port: int) -> ThreadingHTTPServer:
     class Server(ThreadingHTTPServer):
         address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
         allow_reuse_address = os.name != "nt"       # on Windows it would let a second bridge take a port that is in use
+
+        def server_bind(self) -> None:              # HTTPServer also asks DNS for this machine's name: seconds on a slow network
+            TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
 
         def handle_error(self, request: Any, client_address: Any) -> None:
             if not isinstance(sys.exc_info()[1], ConnectionError):      # the page was closed mid-reply: nothing went wrong
