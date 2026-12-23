@@ -57,6 +57,16 @@ class FakeMsvcrt:
 
 
 class TestFileLock(TmpCase):
+    def test_a_first_byte_another_process_just_locked_means_busy_not_a_crash(self):
+        """Two processes open a new lock file at once: Windows refuses the second one's write of byte 0."""
+        fake = FakeMsvcrt()
+        fake.LK_NBLCK = 2
+        with mock.patch.object(util, "fcntl", None), mock.patch.object(util, "msvcrt", fake), \
+                open(self.tmp / "x.lock", "a+b", buffering=0) as fh:
+            with mock.patch.object(util.os, "write", side_effect=PermissionError(13, "locked")):
+                self.assertRaises(util._Busy, util._lock_attempt, fh)
+            self.assertEqual(util._lock_attempt(fh), "msvcrt")         # and the next try gets it
+
     def test_windows_lock_always_covers_byte_zero_new_or_existing_lock_file(self):
         fake = FakeMsvcrt()
         target = self.tmp / "state.json"

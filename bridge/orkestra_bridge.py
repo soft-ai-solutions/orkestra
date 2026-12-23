@@ -223,11 +223,22 @@ def job_path(job_id: str) -> Path:
     return JOBS_DIR / f"{job_id}.json"
 
 
+def read_saved(path: Path) -> Any:
+    """The JSON of a file save_json() writes. Windows refuses the read for the moment the file is being replaced."""
+    for left in range(39 if os.name == "nt" else 0, -1, -1):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.01)
+
+
 def load_job(job_id: str) -> Optional[Dict[str, Any]]:
     if not re.match(r"^[a-f0-9]{8,32}$", job_id or ""):
         return None
     try:
-        job = json.loads(job_path(job_id).read_text(encoding="utf-8"))
+        job = read_saved(job_path(job_id))
     except (FileNotFoundError, ValueError):
         return None
     return job if isinstance(job, dict) and job.get("id") else None
@@ -243,7 +254,7 @@ def list_jobs(chat_id: Optional[str] = None) -> List[Dict[str, Any]]:
     if JOBS_DIR.is_dir():
         for p in JOBS_DIR.glob("*.json"):
             try:
-                j = json.loads(p.read_text(encoding="utf-8"))
+                j = read_saved(p)
             except Exception:
                 continue
             if not isinstance(j, dict) or not j.get("id"):
@@ -444,7 +455,7 @@ def latest_run_state(project: Path, since: str) -> Dict[str, Any]:
     if runs.is_dir():
         for p in runs.glob("*/state.json"):
             try:
-                s = json.loads(p.read_text(encoding="utf-8"))
+                s = read_saved(p)
             except Exception:
                 continue
             if s.get("updated", "") >= best.get("updated", "") and s.get("updated", "") >= since[:19]:

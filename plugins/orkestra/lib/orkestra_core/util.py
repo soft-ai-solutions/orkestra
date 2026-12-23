@@ -275,7 +275,11 @@ def _lock_attempt(fh: Any, shared: bool = False) -> str:
     if msvcrt is not None:
         nb = _nb_flag(msvcrt, "LK_NBLCK")
         if os.fstat(fd).st_size == 0:
-            os.write(fd, b"\0")        # at least one byte must exist for msvcrt.locking to cover
+            try:
+                os.write(fd, b"\0")        # at least one byte must exist for msvcrt.locking to cover
+            except PermissionError:       # another process created the byte and locked it since the line above
+                if nb is not None:
+                    raise _Busy() from None
         os.lseek(fd, 0, os.SEEK_SET)    # msvcrt.locking locks from the CURRENT position: every process locks byte 0
         try:
             msvcrt.locking(fd, nb if nb is not None else msvcrt.LK_LOCK, 1)
