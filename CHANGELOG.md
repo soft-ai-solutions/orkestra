@@ -45,6 +45,9 @@ Every defect below was reproduced first and has a test that fails without the fi
 - **More places a command can hide:** `rtk git push`, `echo "git push" | bash` and VS Code's `mcp_<server>_<tool>` names now
   reach the guards; `git commit --dry-run` is a read. "Don't forget to commit" and "commitlemeyi unutma" are orders,
   "merge the two functions" is not a git merge.
+- **A dry run that is taken back is no dry run:** `git push --dry-run --no-dry-run` really pushes, and in `git push -on` or
+  `git clean -f -en` the `n` is the value of another option. The guard and the risk label read all of them as harmless; they
+  now read the options the way git does, for `push`, `commit`, `add` and `clean`.
 - **Your own sites are a setting:** the list of hosts whose `curl … | python3 -c` is not flagged as a download that runs was
   written into the code for one owner. It is now `own_sites` in `~/.orkestra/config.json` (empty by default).
 - **Gates and evidence:** on Windows the proposed gates use `python`, `gradlew.bat`, `mvnw.cmd` and `Scripts\python`; a gate that

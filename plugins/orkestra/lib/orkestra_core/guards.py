@@ -853,6 +853,39 @@ GIT_ALWAYS_DENY = {"filter-branch", "filter-repo", "update-ref", "replace", "gc"
 PROTECTED_BRANCH_RE = re.compile(r"(^\+?|:)(refs/heads/)?(main|master)$")
 
 
+# Options of `git <sub>` that take a value: (short letters, long names). The value is no flag (`push -on`, `-e --dry-run`).
+_DRY_RUN_VALUES = {
+    "push": ("o", ("--push-option", "--repo", "--receive-pack", "--exec")),
+    "clean": ("e", ("--exclude",)),
+    "add": ("", ("--chmod", "--pathspec-from-file")),
+    "commit": ("mFcCt", ("--message", "--file", "--reedit-message", "--reuse-message", "--template", "--author", "--date",
+                         "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file")),
+}
+
+
+def git_dry_run(sub: str, args: List[str]) -> bool:
+    """Does `git push|clean|add|commit` only say what it would do? As in git, the last of `-n` / `--dry-run` and
+    `--no-dry-run` (also cut short: `--no-dry`) counts: `git push --dry-run --no-dry-run` pushes."""
+    letters, longs = _DRY_RUN_VALUES[sub]
+    dry, i = False, 0
+    while i < len(args) and args[i] != "--":
+        x = args[i]
+        i += 1
+        if x == "--dry-run":
+            dry = True
+        elif x.startswith("--no-") and "--no-dry-run".startswith(x):
+            dry = False
+        elif x in longs:
+            i += 1
+        elif re.match(r"^-[A-Za-z0-9]", x):
+            for k, ch in enumerate(x[1:], 2):
+                if ch in letters:
+                    i += k == len(x)            # `-o value`; in `-ovalue` the rest of the word is the value
+                    break
+                dry = dry or ch == "n"
+    return dry
+
+
 def _git_subkind(call: sp.GitCall, ctx: Optional[Dict[str, Any]] = None) -> Tuple[str, Optional[str]]:
     """Return (kind, needed_grant). kind: read | needs | forbidden.  needed_grant may be "a|b" (either)."""
     ctx = ctx or {}
@@ -872,13 +905,13 @@ def _git_subkind(call: sp.GitCall, ctx: Optional[Dict[str, Any]] = None) -> Tupl
             return "forbidden", None
         # Not when it is the value of the option before it (`-m --dry-run`) or a path (`-- --dry-run`).
         at = a.index("--dry-run") if "--dry-run" in a else -1
-        if at >= 0 and "--" not in a[:at] and not (at and a[at - 1].startswith("-")):
+        if at >= 0 and not (at and a[at - 1].startswith("-")) and git_dry_run(s, a):
             return "read", None
         if "--amend" in a:
             return "needs", "amend"
         return "needs", "commit"
     if s == "add":
-        return ("read", None) if ("n" in shorts or "--dry-run" in a) else ("needs", "commit")
+        return ("read", None) if git_dry_run(s, a) else ("needs", "commit")
     if s == "push":
         if "--no-verify" in a or hooks_off or "--mirror" in a or "--delete" in a or "d" in shorts \
                 or any(p.startswith(":") for p in pos) or "--prune" in a:
@@ -893,9 +926,7 @@ def _git_subkind(call: sp.GitCall, ctx: Optional[Dict[str, Any]] = None) -> Tupl
             if not refspecs and ctx.get("current_branch") in ("main", "master", None):
                 return "forbidden", None
             return "needs", "force"
-        if "--dry-run" in a or "n" in shorts:
-            return "read", None
-        return "needs", "push"
+        return ("read", None) if git_dry_run(s, a) else ("needs", "push")
     if s in ("merge", "rebase", "cherry-pick", "revert", "am", "pull"):
         if any(x in ("--abort", "--quit", "--show-current-patch") for x in a):
             return "read", None
@@ -939,7 +970,7 @@ def _git_subkind(call: sp.GitCall, ctx: Optional[Dict[str, Any]] = None) -> Tupl
             return "needs", "commit"
         return "needs", "discard"
     if s == "clean":
-        return ("read", None) if ("n" in shorts or "--dry-run" in a) else ("needs", "hard_reset")
+        return ("read", None) if git_dry_run(s, a) else ("needs", "hard_reset")
     if s == "stash":
         if a and a[0] in ("list", "show"):
             return "read", None

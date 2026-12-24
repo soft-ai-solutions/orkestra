@@ -43,9 +43,11 @@ POSITIVE = [
     ("Bash", "git push origin -d old", "git_push_delete"),
     ("Bash", "git push", "git_push"),
     ("Bash", "git -C sub push origin main", "git_push"),
+    ("Bash", "git push --dry-run --no-dry-run origin main", "git_push"),
     # git discard / history / commit
     ("Bash", "git reset --hard HEAD~1", "git_discard"),
     ("Bash", "git clean -fd", "git_discard"),
+    ("Bash", "git clean -fd -n --no-dry-run", "git_discard"),
     ("Bash", "git checkout -- .", "git_discard"),
     ("Bash", "git checkout .", "git_discard"),
     ("Bash", "git restore .", "git_discard"),

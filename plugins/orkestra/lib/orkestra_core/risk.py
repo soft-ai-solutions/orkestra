@@ -191,7 +191,7 @@ def _git_codes(seg: Segment) -> List[str]:
     sf, pos = short_flags(a), positional(a)
     out: List[str] = []
     if sub == "push":
-        if "--dry-run" in a or "n" in sf:
+        if guards.git_dry_run(sub, a):
             return []                       # a dry run changes nothing
         force = ("f" in sf or any(x in ("--force", "--force-if-includes") or x.startswith("--force-with-lease")
                                   for x in a) or any(p.startswith("+") and len(p) > 1 for p in pos))
@@ -206,7 +206,7 @@ def _git_codes(seg: Segment) -> List[str]:
         if "--hard" in a:
             out.append("git_discard")
     elif sub == "clean":
-        if ("f" in sf or "--force" in a) and "n" not in sf and "--dry-run" not in a:
+        if ("f" in sf or "--force" in a) and not guards.git_dry_run(sub, a):
             out.append("git_discard")
     elif sub == "checkout":
         after = a[a.index("--") + 1:] if "--" in a else []

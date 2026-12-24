@@ -60,6 +60,16 @@ class HiddenCommands(Case):
         self.denied("git", ["git commit -m --dry-run", "git commit -am --dry-run", "git commit -- --dry-run",
                             "git commit -m x -- --dry-run", "git commit --dry-run && git commit -m x"])
 
+    def test_a_dry_run_that_is_taken_back_or_only_looks_like_one_is_no_read(self):
+        self.denied("git", ["git push --dry-run --no-dry-run origin main", "git push -n --no-dry origin main",
+                            "git push -on origin main", "git push --push-option --dry-run origin main",
+                            "git push origin main -- -n", "git commit -m x --dry-run --no-dry-run",
+                            "git add -n --no-dry-run a.py", "git clean -f -n --no-dry-run", "git clean -f -en",
+                            "git clean -f --exclude --dry-run"])
+        self.allowed(["git push -n", "git push --dry-run origin main", "git push -o ci.skip --dry-run origin main",
+                      "git push --no-dry-run --dry-run origin main", "git push -nq origin main", "git add -n a.py",
+                      "git add --dry-run .", "git clean -nfd", "git clean -f --dry-run", "git clean -n -e keep"])
+
 
 class DeepParentheses(Case):
     def test_a_command_inside_too_many_parentheses_is_refused_and_a_normal_subshell_is_not(self):

@@ -731,6 +731,12 @@ BASH_MULTI = [
     "echo \"check {P}/.env is gitignored\"",
     "node ~/Projects/.cursor/github-bootstrap/new-private-repo.mjs --project {P}",
     "node ~/Projects/.cursor/github-bootstrap/new-private-repo.mjs --project {P} --yes",
+    "git push -nq origin main",
+    "git push --dry-run --no-dry-run origin main",
+    "git push -on origin main",
+    "git commit -m x --dry-run --no-dry-run",
+    "git add -n --no-dry-run src/a.py",
+    "git clean -f -en",
 ]
 
 WRAPPERS = (
