@@ -75,8 +75,9 @@ class Fixture(unittest.TestCase):
         return env
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", str(self.repo)] + list(args), env=self.env(), check=True,
-                              capture_output=True, text=True, encoding="utf-8").stdout
+        # `git commit` starts a detached `git maintenance` that still writes under .git while a test deletes the folder
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "maintenance.auto=false", "-c", "gc.auto=0"] + list(args),
+                              env=self.env(), check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
     def release(self, *args, lang="en"):
         return subprocess.run([sys.executable, str(SCRIPT), "--root", str(self.repo), "--date", "2026-10-20"] + list(args),
