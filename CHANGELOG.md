@@ -53,9 +53,9 @@ Every defect below was reproduced first and has a test that fails without the fi
 - **Gates and evidence:** on Windows the proposed gates use `python`, `gradlew.bat`, `mvnw.cmd` and `Scripts\python`; a gate that
   runs another command than at the baseline is named (`changed_commands`); two evidence checks with one label in the same
   second keep both logs; the result of `claude --output-format json --verbose` is read.
-- **Fallback, installers, OpenClaw:** newer usage-limit wordings are recognised, two profiles with one name no longer
-  share a cool-down, merged settings files keep their permissions, uninstall also removes the Pi files, and the login
-  items are valid for any path. Requests that arrive while the OpenClaw notifier drains are no longer lost.
+- **Fallback, installers, OpenClaw:** newer usage-limit wordings and a login that can no longer be renewed are
+  recognised, two profiles with one name no longer share a cool-down, merged settings files keep their permissions,
+  uninstall also removes the Pi files, and the login items are valid for any path. Requests that arrive while the OpenClaw notifier drains are no longer lost.
 
 ### Cheaper per-task reviews on M/L runs
 - **`orkestra next` names the reviewer model:** the first review of a task now asks for `model: sonnet` (the reviewer

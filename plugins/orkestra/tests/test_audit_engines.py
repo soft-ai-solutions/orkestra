@@ -125,6 +125,15 @@ class TestFallbackChain(helpers.Sandbox):
         for text in ("API Error: Overloaded", "the rate limiter test failed", "hit your breakpoint, then raise the limit"):
             self.assertFalse(FB.is_limit_error(text), text)
 
+    def test_a_login_that_can_no_longer_be_renewed_moves_to_the_next_account(self):
+        # Claude Code 2.1.358 prints these when a stored login is past its last renewal.
+        for text in ("Failed to authenticate: this login reached its time limit and cannot be renewed. Run "
+                     "`claude auth login` to sign in again, or use `claude setup-token`",
+                     "Failed to authenticate: this login reached its time limit \u00b7 Sign in again to continue"):
+            self.assertTrue(FB.is_limit_error(text), text)
+        for text in ("the watch reached its time limit", "Failed to authenticate with the database in test_login"):
+            self.assertFalse(FB.is_limit_error(text), text)
+
     def test_two_accounts_with_one_name_do_not_share_a_cooldown(self):
         chain = FB.chain({"engine": {"chain": [
             {"name": "claude", "engine": "claude", "bin": sys.executable, "config_dir": "/a"},

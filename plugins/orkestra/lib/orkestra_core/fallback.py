@@ -37,7 +37,8 @@ _LIMIT = re.compile(
     r"(hit your (?:[\w'\u2019-]+ ){0,4}limit"        # "... your weekly / Opus / monthly spend / org's monthly usage limit"
     r"|usage limit (?:reached|exceeded)|reached your (?:\w+ )?(?:usage )?limit|limit reached"
     r"|out of (?:extra )?usage|credit balance is too low|quota (?:exceeded|exhausted)"
-    r"|please run /login|not logged in|invalid api key|oauth token (?:has )?expired)",
+    r"|please run /login|not logged in|invalid api key|oauth token (?:has )?expired"
+    r"|login reached its time limit)",
     re.IGNORECASE)
 
 
